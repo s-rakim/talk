@@ -14,6 +14,8 @@ The [Releases page](https://github.com/s-rakim/talk/releases) has an APK for And
 
 The pill can listen to sound from other apps, the microphone, or both. It only connects to Gemini while something is playing. Some Android apps don't let their sound be captured, and phone calls never do. When that happens the pill switches to the microphone, so keep the volume up.
 
+In Listen mode Fala takes over the speaker. On Android the original is muted, Fala still hears it, and your volume comes back when you press Stop. Bluetooth headphones share one volume for everything, so with those you'll hear both. On Windows other apps are turned down rather than muted.
+
 ## Running it
 
 There is nothing to build. Serve the folder and open it:

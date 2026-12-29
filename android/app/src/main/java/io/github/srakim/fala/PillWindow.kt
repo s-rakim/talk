@@ -120,35 +120,39 @@ class PillWindow(private val context: Context, bridge: PillService.Bridge, onLos
 
     private fun dp(value: Int) = (value * density).roundToInt()
 
-    /** Drags on the pill move it. Taps, and scrolling in the panel, go to the page. */
+    /**
+     * Drags on the pill move it. Taps, and scrolling in the panel, go to the page.
+     * This decides before the page sees anything, because a WebView can otherwise
+     * claim the touch for itself.
+     */
     private inner class Draggable(context: Context) : FrameLayout(context) {
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
         private var onPill = false
+        private var dragging = false
         private var downX = 0f
         private var downY = 0f
         private var fromX = 0
         private var fromY = 0
 
-        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    onPill = pillBox.contains(e.x.toInt(), e.y.toInt())
-                    downX = e.rawX
-                    downY = e.rawY
-                    fromX = window.attributes.x
-                    fromY = window.attributes.y
-                }
-                MotionEvent.ACTION_MOVE ->
-                    return onPill && (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop)
+        override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                onPill = pillBox.contains(e.x.toInt(), e.y.toInt())
+                dragging = false
+                downX = e.rawX
+                downY = e.rawY
+                fromX = window.attributes.x
+                fromY = window.attributes.y
             }
-            return false
-        }
-
-        @SuppressLint("ClickableViewAccessibility")
-        override fun onTouchEvent(e: MotionEvent): Boolean {
-            if (onPill && e.actionMasked == MotionEvent.ACTION_MOVE) {
-                move(fromX + (e.rawX - downX).roundToInt(), fromY + (e.rawY - downY).roundToInt())
+            val moved = e.actionMasked == MotionEvent.ACTION_MOVE
+            if (moved && onPill && !dragging && (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop)) {
+                dragging = true
+                // Lets go of whatever button was under the finger.
+                val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
             }
+            if (!dragging) return super.dispatchTouchEvent(e)
+            if (moved) move(fromX + (e.rawX - downX).roundToInt(), fromY + (e.rawY - downY).roundToInt())
             return true
         }
     }
