@@ -25,15 +25,54 @@ async function open(settings = {}) {
   await tab.page.addInitScript((all) => {
     for (const [k, v] of Object.entries(all)) localStorage.setItem(`fala.${k}`, JSON.stringify(v));
   }, { key, ...settings });
+  // Notes the shape of what comes back, never the contents or the address.
+  await tab.page.addInitScript(() => {
+    const wire = (window.wire = {});
+    const count = (what, n = 1) => (wire[what] = (wire[what] ?? 0) + n);
+    const Real = window.WebSocket;
+    window.WebSocket = class extends Real {
+      constructor(...args) {
+        super(...args);
+        count('sockets');
+        this.addEventListener('close', (e) => count(`closed ${e.code} ${e.reason.slice(0, 120)}`));
+        this.addEventListener('message', async ({ data }) => {
+          const msg = JSON.parse(typeof data === 'string' ? data : await data.text());
+          for (const [k, v] of Object.entries(msg)) {
+            if (k !== 'serverContent') { count(k); continue; }
+            for (const [name, part] of Object.entries(v)) {
+              count(name);
+              if (part?.languageCode) count(`${name} in ${part.languageCode}`);
+              for (const p of part?.parts ?? []) count(p.inlineData ? `audio bytes ${p.inlineData.mimeType}` : `part ${Object.keys(p)}`, p.inlineData ? Math.round(p.inlineData.data.length * 0.75) : 1);
+            }
+          }
+        });
+      }
+    };
+    const get = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await get(...args);
+      const url = String(args[0]?.url ?? args[0]);
+      if (url.includes('googleapis')) count(`${url.split('/').pop().split('?')[0]} ${res.status}`);
+      return res;
+    };
+  });
   await tab.page.goto(site.home);
   tab.page.setDefaultTimeout(60000);
   return { ...tab, said };
 }
 
-const settled = (page) => page.waitForFunction(() => {
-  const error = document.querySelector('.status.bad:not([hidden])');
-  return error?.textContent || (document.querySelector('.wave input')?.disabled === false && 'voice');
-}).then((h) => h.jsonValue());
+// Waits until there's a voice, or an explanation of why there isn't.
+const settled = (page) => page.evaluate(async () => {
+  const { loadNotes } = await import('./js/store.js');
+  for (let i = 0; i < 300; i++) {
+    const note = (await loadNotes()).at(-1);
+    if (note?.voice) return 'voice';
+    const error = document.querySelector('.status.bad:not([hidden])');
+    if (error) return error.textContent;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return 'nothing after a minute';
+});
 
 // Typical pitch of the speaker and of the translated voice, in hertz. Two voices
 // that sound alike sit close together.
@@ -41,7 +80,7 @@ const pitches = (page) => page.evaluate(async () => {
   const { loadNotes } = await import('./js/store.js');
   const { decode } = await import('./js/audio.js');
   let note;
-  while (!(note = (await loadNotes()).at(-1))?.voice) await new Promise((r) => setTimeout(r, 200));
+  note = (await loadNotes()).at(-1);
   const typical = async (blob) => {
     const { samples, rate } = await decode(blob);
     const found = [];
@@ -73,7 +112,7 @@ await runAll({
     const { page, said, context } = await open({ voiceIn: 'Orus' });
     const began = Date.now();
     await page.setInputFiles('#file', fixture('pt.ogg'));
-    await page.getByText('Portuguese to English').waitFor();
+    await page.getByText('Portuguese to English').or(page.locator('.status.bad')).waitFor();
     const text = await page.locator('.said').textContent();
     const first = Date.now() - began;
     assert.equal(await settled(page), 'voice', said.join('\n'));
@@ -87,7 +126,7 @@ await runAll({
     await page.getByRole('button', { name: 'Record a message' }).click();
     await page.waitForTimeout(6500);
     await page.getByRole('button', { name: 'Translate' }).click();
-    await page.getByText('English to Portuguese').waitFor();
+    await page.getByText('English to Portuguese').or(page.locator('.status.bad')).waitFor();
     const stopped = Date.now();
     assert.equal(await settled(page), 'voice', said.join('\n'));
     report(`Reply: ready ${Date.now() - stopped} ms after stopping.  “${await page.locator('.said').textContent()}”`);

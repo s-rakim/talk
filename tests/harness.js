@@ -58,6 +58,7 @@ export async function newPage(browser, options = {}) {
   page.setDefaultTimeout(12000);
   const errors = [];
   const log = scenario.getStore() ?? [];
+  log.pages = [...(log.pages ?? []), page];
   page.on('console', (m) => /GL Driver/.test(m.text()) || log.push(`${m.type()}: ${m.text()}`));
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => {
@@ -107,6 +108,15 @@ export async function runAll(scenarios, atOnce = weak ? 1 : 3) {
         console.log(`ok    ${name} (${((Date.now() - began) / 1000).toFixed(1)}s)`);
       } catch (err) {
         failed.push(name);
+        for (const page of log.pages ?? []) {
+          if (page.isClosed()) continue;
+          const now = await Promise.race([
+            page.evaluate(() => `${document.querySelector('main')?.innerText.slice(0, 500)}\n${JSON.stringify(window.wire ?? '')}`),
+            new Promise((done) => setTimeout(done, 3000, 'no answer')),
+          ]).catch((e) => e.message);
+          log.push(`On screen: ${now}`);
+          await page.screenshot({ path: join(shots, `${engine}-failed-${name.replace(/\W+/g, '-').slice(0, 40)}.png`), timeout: 5000 }).catch(() => {});
+        }
         console.log(`FAIL  ${name}\n${err.stack.slice(0, 900)}\nBrowser said:\n${log.slice(-12).join('\n')}\n`);
       }
       clearTimeout(dog);
