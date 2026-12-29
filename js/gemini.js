@@ -78,19 +78,53 @@ async function call(path, key, body, signal) {
   return res;
 }
 
-// Runs `attempt` down the list of models. A quota error is more useful to show
-// than whatever the last model happened to say, so it wins.
-async function withFallback(models, attempt) {
-  let shown;
-  for (const model of models) {
-    try {
-      return await attempt(model);
-    } catch (err) {
-      if (err.name === 'AbortError' || ['key', 'offline', 'big'].includes(err.code) || err.final) throw err;
-      if (!shown || err.code === 'quota') shown = err;
-    }
-  }
-  throw shown;
+// An overloaded model can take half a minute to admit it. So if one hasn't started
+// answering soon the next one joins in, and whichever gets going first is used.
+// `attempt` calls claim() when it has something, and gets false if it lost.
+const PATIENCE = 4000;
+function race(models, attempt, signal) {
+  return new Promise((resolve, reject) => {
+    const running = new Map();
+    let next = 0;
+    let winner = null;
+    let shown;
+    let timer;
+    const stopAll = (except) => {
+      clearTimeout(timer);
+      running.forEach((stop, model) => model !== except && stop.abort());
+    };
+    const launch = () => {
+      clearTimeout(timer);
+      if (winner || next === models.length) return;
+      const model = models[next++];
+      const stop = new AbortController();
+      running.set(model, stop);
+      const claim = () => {
+        if (!winner) stopAll((winner = model));
+        return winner === model;
+      };
+      attempt(model, stop.signal, claim).then(resolve, (err) => {
+        running.delete(model);
+        if (winner && winner !== model) return;
+        winner = null;
+        if (['key', 'offline', 'big'].includes(err.code) || err.final) {
+          stopAll();
+          return reject(err);
+        }
+        // Running out is more useful to know than whatever the last model said.
+        if (err.name !== 'AbortError' && (!shown || err.code === 'quota')) shown = err;
+        if (next < models.length) launch();
+        else if (!running.size) reject(shown ?? err);
+      });
+      timer = setTimeout(launch, PATIENCE);
+    };
+    signal?.addEventListener('abort', () => {
+      stopAll();
+      reject(signal.reason);
+    }, { once: true });
+    if (signal?.aborted) return reject(signal.reason);
+    launch();
+  });
 }
 
 export async function checkKey(key) {
@@ -102,12 +136,12 @@ export function translateNote({ key, bytes, mime, mine, theirs, onUpdate, signal
   if (data.length > 19e6) throw fail('big');
   const text = prompt(fullName(mine), fullName(theirs));
 
-  return withFallback(READERS, async (model) => {
+  return race(READERS, async (model, stop, claim) => {
     const res = await call(`models/${model}:streamGenerateContent?alt=sse`, key, {
       systemInstruction: { parts: [{ text }] },
       contents: [{ role: 'user', parts: [{ inlineData: { mimeType: mime, data } }] }],
       generationConfig: { thinkingConfig: { thinkingLevel: 'low' } },
-    }, signal);
+    }, stop);
 
     let raw = '';
     for await (const event of readEvents(res.body)) {
@@ -115,18 +149,19 @@ export function translateNote({ key, bytes, mime, mine, theirs, onUpdate, signal
       for (const part of event.candidates?.[0]?.content?.parts ?? []) {
         if (part.text && !part.thought) raw += part.text;
       }
-      onUpdate?.(parseNote(raw));
+      if (raw && claim()) onUpdate?.(parseNote(raw));
     }
     const note = parseNote(raw);
     if (!note.lang || (note.lang !== 'none' && !note.pairs.some((p) => p.t))) throw fail('failed');
+    claim();
     return note;
-  });
+  }, signal);
 }
 
 // Streams speech back as 24 kHz mono Int16 chunks.
 export function speak({ key, text, lang, voice, onChunk, signal }) {
   const style = `casual, warm, native ${fullName(lang)}, like a voice note to a close friend`;
-  return withFallback(SPEAKERS, async (model) => {
+  return race(SPEAKERS, async (model, stop, claim) => {
     const res = await call('interactions', key, {
       model,
       store: false,
@@ -137,7 +172,7 @@ export function speak({ key, text, lang, voice, onChunk, signal }) {
       }],
       response_format: { type: 'audio', mime_type: 'audio/l16', sample_rate: SPEECH_RATE },
       generation_config: { speech_config: [{ voice }] },
-    }, signal);
+    }, stop);
 
     const read = pcmReader();
     let heard = 0;
@@ -146,7 +181,7 @@ export function speak({ key, text, lang, voice, onChunk, signal }) {
         if (event.event_type === 'error') throw fail('busy');
         if (event.event_type !== 'step.delta' || event.delta?.type !== 'audio' || !event.delta.data) continue;
         const samples = read(base64ToBytes(event.delta.data));
-        if (!samples.length) continue;
+        if (!samples.length || !claim()) continue;
         heard += samples.length;
         onChunk(samples);
       }
@@ -156,5 +191,5 @@ export function speak({ key, text, lang, voice, onChunk, signal }) {
       if (heard) err.final = true;
       throw err;
     }
-  });
+  }, signal);
 }

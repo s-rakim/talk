@@ -18,11 +18,8 @@ export class Reply {
         this.said += text;
         this.onText?.(this.said);
       },
-      onAudio: (chunk) => {
-        this.last = performance.now();
-        this.voice.push(chunk);
-      },
-      onTurnEnd: () => (this.complete = true),
+      tail: 0.7,
+      onAudio: (chunk) => this.voice.push(chunk),
       onDrop: () => (this.broken = true),
     });
   }
@@ -58,11 +55,8 @@ export class Reply {
     const recording = concatInt16(this.slices);
     if (this.link) {
       await Promise.race([this.opening, wait(4000)]);
-      this.complete = false;
       this.link.finish();
-      const ended = performance.now();
-      const quiet = () => performance.now() - Math.max(this.last ?? 0, ended);
-      while (!this.broken && !(this.complete && this.voice.length) && quiet() < (this.voice.length ? 1600 : 5000)) await wait(60);
+      while (!this.broken && !this.link.drained) await wait(60);
       this.link.close();
     }
     const good = this.voice.length > 0 && this.said.trim();

@@ -43,6 +43,7 @@ async function open({ key = 'good', reply = PT, ownVoice = false, options, path 
         ...body.contents[0].parts[0].inlineData,
       });
       if (plan.failModels.includes(model)) return reject(429, 'Quota exceeded');
+      if (plan.stall === model) return; // never answers
       await new Promise((r) => setTimeout(r, plan.slowText ?? 0));
       const parts = plan.reply.match(/[\s\S]{1,23}/g).map((text) => ({ candidates: [{ content: { parts: [{ text }] } }] }));
       return route.fulfill({ headers: events, body: sse(parts) });
@@ -69,7 +70,13 @@ async function open({ key = 'good', reply = PT, ownVoice = false, options, path 
         link.to = msg.setup.generationConfig.translationConfig.targetLanguageCode;
         link.echo = msg.setup.generationConfig.translationConfig.echoTargetLanguage;
         link.voice = msg.setup.generationConfig.speechConfig?.voiceConfig.prebuiltVoiceConfig.voiceName ?? 'own';
-        setTimeout(() => ws.send(JSON.stringify({ setupComplete: {} })), plan.slowConnect ?? 0);
+        setTimeout(() => {
+          ws.send(JSON.stringify({ setupComplete: {} }));
+          // The real one never stops sending sound, even when there's nothing to say.
+          const hush = Buffer.alloc(12000).toString('base64');
+          const timer = setInterval(() => link.say({ modelTurn: { parts: [{ inlineData: { data: hush, mimeType: 'audio/pcm;rate=24000' } }] } }), 250);
+          ws.onClose(() => clearInterval(timer));
+        }, plan.slowConnect ?? 0);
       }
       if (msg.realtimeInput?.audioStreamEnd) {
         link.ended = (link.ended ?? 0) + 1;
@@ -213,7 +220,7 @@ await runAll({
 
   async 'a reply is translated while you speak, in your own voice'() {
     const { page, seen, plan, close } = await open({ ownVoice: true });
-    plan.onEnd = (link) => link.say({ modelTurn: { parts: [{ inlineData: { data: tone(0.5).toString('base64') } }] }, turnComplete: true });
+    plan.onEnd = (link) => link.say({ modelTurn: { parts: [{ inlineData: { data: tone(0.5).toString('base64') } }] } });
     await page.getByRole('button', { name: 'Record a message' }).click();
     await page.waitForFunction(() => document.querySelector('#rec-time').textContent !== '0:00');
     const [link] = seen.live;
@@ -330,7 +337,8 @@ await runAll({
     await addNote();
     await page.getByText('Chego aí às três').waitFor();
     await ready(page);
-    assert.equal(seen.speaks.length, 1);
+    assert.equal(seen.live.at(-1).to, 'pt-BR');
+    assert.equal(seen.speaks.length, 0, 'your side is in your own voice too');
     await close();
   },
 
@@ -371,6 +379,29 @@ await runAll({
     assert.ok(loud.ptSilent >= loud.pt * 0.8, `and the microphone waits (${JSON.stringify(loud)})`);
     assert.ok(loud.en < quiet.en * 1.6, 'without sending both at once');
     await page.getByRole('button', { name: 'Stop' }).click();
+    await close();
+  },
+
+  async 'a slow model is overtaken, and with none left the live words are kept'() {
+    const { page, seen, plan, addNote, close } = await open({ ownVoice: true });
+    plan.stall = 'gemini-helium';
+    const began = Date.now();
+    await addNote();
+    await page.getByText('total nightmare').waitFor();
+    assert.ok(Date.now() - began < 9000, `took ${Date.now() - began} ms`);
+    assert.deepEqual(seen.reads.map((r) => r.model), ['gemini-helium', 'gemini-3.8-flash']);
+
+    plan.stall = null;
+    plan.talks = true;
+    plan.failModels = ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+    await page.waitForFunction(() => document.querySelector('.play[aria-label=Play]'));
+    const links = seen.live.length;
+    await addNote();
+    for (let i = 0; i < 50 && seen.live.length === links; i++) await page.waitForTimeout(50);
+    seen.live.at(-1).say({ inputTranscription: { text: 'Você vem amanhã?', languageCode: 'pt-BR' }, outputTranscription: { text: 'Coming tomorrow?' } });
+    await page.getByText('Coming tomorrow?').waitFor();
+    await page.waitForFunction(async () => document.querySelectorAll('details:not([hidden])').length === 2);
+    assert.equal(await page.locator('.status.bad:not([hidden])').count(), 0);
     await close();
   },
 
@@ -436,7 +467,8 @@ await runAll({
     voice.say({ modelTurn: { parts: [{ inlineData: { data: tone(1).toString('base64') } }] }, outputTranscription: { text: ' See you.' } });
     await page.waitForTimeout(300);
     assert.equal(await page.locator('#panel').isVisible(), false, 'spoken instead of written');
-    assert.equal(await page.evaluate(() => phone.said), 48000, 'through the phone’s own channel');
+    const said = await page.evaluate(() => phone.said);
+    assert.ok(said >= 48000 && said <= 72000, `through the phone’s own channel, without the endless silence (${said})`);
     await page.getByRole('button', { name: 'Stop' }).click();
     await page.getByRole('button', { name: 'Start' }).waitFor();
     assert.deepEqual(await page.evaluate(() => [phone.listening, phone.muted]), [[], false], 'and the volume comes back');
@@ -467,7 +499,7 @@ await runAll({
 
   async 'pill: records a reply and opens the share sheet'() {
     const { page, seen, plan, shot, close } = await open({ path: 'pill.html', init: fakePhone, ownVoice: true, options: { viewport: { width: 390, height: 520 } } });
-    plan.onEnd = (link) => link.say({ modelTurn: { parts: [{ inlineData: { data: tone(0.4).toString('base64') } }] }, turnComplete: true });
+    plan.onEnd = (link) => link.say({ modelTurn: { parts: [{ inlineData: { data: tone(0.4).toString('base64') } }] } });
     await page.getByRole('button', { name: 'Record a reply' }).click();
     await page.getByText('Speak English now').waitFor();
     await page.evaluate(() => phone.play(0.3, 1.2, 'mic'));

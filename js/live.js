@@ -17,10 +17,13 @@ const MOST_QUEUED = 250; // 10 seconds
 // while it's still connecting is held and goes out the moment it's ready.
 export class Link {
   // Without a `voice` Gemini copies whoever is speaking.
-  constructor({ key, target, voice, echo = false, onInput, onOutput, onAudio, onTurnEnd, onDrop }) {
-    Object.assign(this, { key, target, voice, echo, onInput, onOutput, onAudio, onTurnEnd, onDrop });
+  // `tail` is how many seconds of quiet to keep after someone speaks.
+  constructor({ key, target, voice, echo = false, tail = 0.3, onInput, onOutput, onAudio, onDrop }) {
+    Object.assign(this, { key, target, voice, echo, tail, onInput, onOutput, onAudio, onDrop });
     this.read = pcmReader();
     this.held = [];
+    this.silence = Infinity;
+    this.inputs = this.outputs = 0;
   }
 
   open() {
@@ -49,14 +52,16 @@ export class Link {
           resolve(this);
         }
         const c = msg.serverContent;
+        if (c?.inputTranscription?.text) this.inputs++;
+        if (c?.outputTranscription?.text) this.outputs++;
         if (c?.inputTranscription?.text) this.onInput?.(c.inputTranscription.text, c.inputTranscription.languageCode);
         if (c?.outputTranscription?.text) this.onOutput?.(c.outputTranscription.text);
         for (const part of c?.modelTurn?.parts ?? []) {
           if (!part.inlineData?.data) continue;
           const samples = this.read(base64ToBytes(part.inlineData.data));
-          if (samples.length) this.onAudio?.(samples);
+          if (samples.length) this.sound(samples);
         }
-        if (c?.turnComplete) this.onTurnEnd?.();
+        if (c?.turnComplete) this.complete = true;
       };
       ws.onclose = ({ code, reason }) => {
         clearTimeout(late);
@@ -66,6 +71,27 @@ export class Link {
         this.ready = false;
       };
     });
+  }
+
+  // Gemini streams audio without ever pausing, silence included. Only speech and
+  // short pauses are passed on, or it would seem to be talking all the time.
+  sound(samples) {
+    if (samples.some((v) => v > 250 || v < -250)) {
+      this.silence = 0;
+      this.spokeAt = performance.now();
+    } else this.silence += samples.length;
+    if (this.silence <= this.tail * 24000) this.onAudio?.(samples);
+  }
+
+  // Whether the last of the translation has arrived after finish(). There's no
+  // signal for it: every stretch heard gets one translated, then it goes quiet.
+  get drained() {
+    const now = performance.now();
+    const since = now - this.finishedAt;
+    if (this.complete && this.spokeAt) return true;
+    if (!this.spokeAt) return since > 7000;
+    if (since > 15000) return true;
+    return since > 2500 && this.outputs >= this.inputs && now - this.spokeAt > 1200;
   }
 
   send(int16) {
@@ -81,6 +107,8 @@ export class Link {
   }
 
   finish() {
+    this.finishedAt = performance.now();
+    this.complete = false;
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
     }
@@ -300,31 +328,37 @@ export class Interpreter {
 // Retells a finished recording in the speaker's own voice, starting within a
 // couple of seconds however long the note is. It is fed at normal speed, so the
 // translation keeps pace with the original.
-export async function retell({ key, samples, target, onChunk, signal }) {
-  let last = 0;
+export async function retell({ key, samples, target, onChunk, onText, signal }) {
   let dropped;
   let voiced = 0;
+  const text = { heard: '', said: '', lang: null };
   const link = new Link({
     key,
     target,
-    onAudio: (chunk) => {
-      last = performance.now();
-      onChunk(chunk);
+    tail: 0.7,
+    onAudio: onChunk,
+    onInput: (more, lang) => {
+      text.heard += more;
+      text.lang = lang ?? text.lang;
+    },
+    onOutput: (more) => {
+      text.said += more;
+      onText?.(text);
     },
     onDrop: (err) => (dropped = err),
   });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const over = () => {
+  const check = () => {
     if (dropped) throw dropped;
     signal?.throwIfAborted();
-    if (!last && voiced && performance.now() - voiced > 6000) throw new Error('The live voice didn’t answer.');
+    if (!link.spokeAt && voiced && performance.now() - voiced > 9000) throw new Error('The live voice didn’t answer.');
   };
   const opening = link.open();
   opening.catch((err) => (dropped = err));
   try {
     const began = performance.now();
     for (let i = 0; i < samples.length; i += SLICE) {
-      over();
+      check();
       const slice = samples.slice(i, i + SLICE);
       if (!voiced && slice.some((v) => Math.abs(v) > 600)) voiced = performance.now();
       link.send(slice);
@@ -332,12 +366,12 @@ export async function retell({ key, samples, target, onChunk, signal }) {
     }
     await opening;
     link.finish();
-    const ended = performance.now();
-    while (performance.now() - Math.max(last, ended) < (last ? 2500 : 6000)) {
-      over();
-      await wait(100);
+    while (!link.drained) {
+      check();
+      await wait(80);
     }
-    if (!last) throw new Error('The live voice didn’t answer.');
+    if (!link.spokeAt) throw new Error('The live voice didn’t answer.');
+    return { heard: text.heard.trim(), said: text.said.trim(), lang: text.lang };
   } finally {
     link.close();
   }

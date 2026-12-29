@@ -18,7 +18,9 @@ if (!key) {
 const site = await serve();
 const browser = await launch();
 
-async function open(settings = {}) {
+const wire = async (page) => report(`Wire: ${JSON.stringify(await page.evaluate(() => window.wire))}`);
+
+async function open(settings = {}, path = '', init) {
   const tab = await newPage(browser);
   const said = [];
   tab.page.on('console', (m) => ['warning', 'error'].includes(m.type()) && !/GL Driver/.test(m.text()) && said.push(m.text().replaceAll(key, '***')));
@@ -37,6 +39,17 @@ async function open(settings = {}) {
         this.addEventListener('close', (e) => count(`closed ${e.code} ${e.reason.slice(0, 120)}`));
         this.addEventListener('message', async ({ data }) => {
           const msg = JSON.parse(typeof data === 'string' ? data : await data.text());
+          if (this.ended) {
+            const late = Math.round(performance.now() - this.ended);
+            if (msg.serverContent?.outputTranscription) wire['last words, ms after stopping'] = late;
+            for (const p of msg.serverContent?.modelTurn?.parts ?? []) {
+              const raw = atob(p.inlineData?.data ?? '');
+              for (let i = 1; i < raw.length; i += 2) {
+                const high = raw.charCodeAt(i);
+                if (high > 1 && high < 254) { wire['last sound, ms after stopping'] = late; break; }
+              }
+            }
+          }
           for (const [k, v] of Object.entries(msg)) {
             if (k !== 'serverContent') { count(k); continue; }
             for (const [name, part] of Object.entries(v)) {
@@ -47,6 +60,10 @@ async function open(settings = {}) {
           }
         });
       }
+      send(raw) {
+        if (raw.includes('audioStreamEnd')) this.ended = performance.now();
+        super.send(raw);
+      }
     };
     const get = window.fetch;
     window.fetch = async (...args) => {
@@ -56,7 +73,8 @@ async function open(settings = {}) {
       return res;
     };
   });
-  await tab.page.goto(site.home);
+  if (init) await tab.page.addInitScript(init);
+  await tab.page.goto(site.home + path);
   tab.page.setDefaultTimeout(60000);
   return { ...tab, said };
 }
@@ -130,6 +148,7 @@ await runAll({
     const stopped = Date.now();
     assert.equal(await settled(page), 'voice', said.join('\n'));
     report(`Reply: ready ${Date.now() - stopped} ms after stopping.  “${await page.locator('.said').textContent()}”`);
+    await wire(page);
     alike(await pitches(page));
     await context.close();
   },
@@ -150,10 +169,47 @@ await runAll({
     await context.close();
   },
 
+  // The pill on a table between two people, reading translations aloud. Each has
+  // to be heard even though the other's translation has just been playing.
+  async 'two people taking turns'() {
+    const { page, said, context } = await open({ source: 'mic', pillMode: 'listen' }, 'pill.html', () => {
+      window.FalaNative = {
+        canHearApps: () => true, blurs: () => false, where: () => 'left high', shape() {}, openApp() {}, close() {}, share() {},
+        listen() {}, hush() {},
+      };
+    });
+    await page.evaluate(async () => {
+      const { decode } = await import('./js/audio.js');
+      const { toInt16, bytesToBase64 } = await import('./js/pcm.js');
+      const clip = async (name) => toInt16((await decode(await (await fetch(`tests/fixtures/${name}`)).blob())).samples);
+      const [en, pt] = [await clip('en.wav'), await clip('pt.ogg')];
+      document.querySelector('#go').click();
+      await new Promise((r) => setTimeout(r, 1500));
+      const began = performance.now();
+      let sent = 0;
+      for (const part of [en, 6, pt, 6, en.slice(0, 48000), 6]) {
+        const pcm = typeof part === 'number' ? new Int16Array(part * 16000) : part;
+        for (let i = 0; i + 640 <= pcm.length; i += 640) {
+          window.falaPcm('mic', bytesToBase64(new Uint8Array(pcm.slice(i, i + 640).buffer)));
+          sent++;
+          const ahead = began + sent * 40 - performance.now();
+          if (ahead > 0) await new Promise((r) => setTimeout(r, ahead));
+        }
+      }
+    });
+    await page.evaluate(() => document.querySelector('[name=mode][value=read]').click());
+    await wire(page);
+    const got = await page.evaluate(() => window.wire);
+    assert.ok(got['outputTranscription in pt-BR'] || got['outputTranscription in pt'], `English was translated ${said.join('\n')}`);
+    assert.ok(got['outputTranscription in en'], `and so was the Portuguese ${said.join('\n')}`);
+    await context.close();
+  },
+
   async 'note retold in the speaker’s own voice'() {
     const { page, said, context } = await open({ voiceIn: 'own' });
     await page.setInputFiles('#file', fixture('pt.ogg'));
     assert.equal(await settled(page), 'voice', said.join('\n'));
+    await wire(page);
     alike(await pitches(page));
     await context.close();
   },

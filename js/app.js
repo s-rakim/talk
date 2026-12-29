@@ -512,7 +512,7 @@ function addFiles(files, recorded = false) {
 async function work(note) {
   if (!notes.has(note.id)) return;
   note.abort = new AbortController();
-  Object.assign(note, { error: '', step: 'Listening to the note…', pairs: [], slang: [] });
+  Object.assign(note, { error: '', step: 'Listening to the note…', pairs: [], slang: [], written: false });
   repaint(note);
   const { mine, theirs } = settings;
   const direct = (lang) => (same(lang, mine) ? { mine: true, lang: mine, to: theirs } : { mine: false, lang, to: mine });
@@ -528,14 +528,21 @@ async function work(note) {
       note.early = tellNow(note, decoded, mine);
     }
 
-    const result = await translateNote({
+    const reading = translateNote({
       key: settings.key, bytes, mime, mine, theirs, signal: note.abort.signal,
       onUpdate: (partial) => {
         if (partial.lang && same(partial.lang, mine)) dropEarly(note);
         if (!partial.lang || !partial.pairs.some((p) => p.t)) return;
+        note.written = true;
         Object.assign(note, { ...direct(partial.lang), pairs: partial.pairs, step: '' });
         repaint(note);
       },
+    });
+    const result = await reading.catch(async (err) => {
+      // The live voice comes with words of its own, so it can manage alone.
+      const live = ['quota', 'busy', 'failed'].includes(err.code) && await note.early?.told;
+      if (!live?.said) throw err;
+      return { lang: live.lang ?? theirs, pairs: [{ o: live.heard, t: live.said }], slang: [] };
     });
     if (result.lang === 'none') throw new FalaError('silent', 'No one’s speaking in this recording. Try another one.');
     Object.assign(note, result, direct(result.lang), { step: '', done: true });
@@ -574,10 +581,16 @@ function tellNow(note, decoded, target) {
   const { signal } = stop;
   note.abort.signal.addEventListener('abort', () => stop.abort());
   const stream = newStream(views.get(note.id), true);
-  const told = retell({ key: settings.key, samples: toPcm(decoded.samples), target, signal, onChunk: (c) => stream.push(c) })
-    .then(() => true, (err) => {
+  // Its words are shown until the proper text arrives.
+  const onText = ({ heard, said, lang }) => {
+    if (signal.aborted || note.written || !lang || same(lang, target)) return;
+    Object.assign(note, { mine: false, lang, to: target, pairs: [{ o: heard, t: said }], step: '' });
+    repaint(note);
+  };
+  const told = retell({ key: settings.key, samples: toPcm(decoded.samples), target, signal, onText, onChunk: (c) => stream.push(c) })
+    .catch((err) => {
       if (!signal.aborted) console.warn('Own voice unavailable', err);
-      return false;
+      return null;
     });
   return { stream, stop, told };
 }
@@ -609,9 +622,9 @@ async function voiceFor(note, aloud = false, decoded = null) {
     let told = await early?.told;
     if (!early && own) {
       const { samples } = decoded ?? await decode(note.original.blob);
-      told = await retell({ key: settings.key, samples: toPcm(samples), target: lang, onChunk, signal }).then(() => true, (err) => {
+      told = await retell({ key: settings.key, samples: toPcm(samples), target: lang, onChunk, signal }).catch((err) => {
         console.warn('Own voice unavailable', err);
-        return false;
+        return null;
       });
     }
     signal?.throwIfAborted();
