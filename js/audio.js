@@ -11,9 +11,11 @@ export function audioContext() {
 }
 
 // Browsers only allow sound after a tap, so this runs inside click handlers.
+// Without a working speaker the promise never settles, so it isn't waited on for long.
 export async function unlock() {
   const ctx = audioContext();
-  if (ctx.state !== 'running') await ctx.resume().catch(() => {});
+  if (ctx.state === 'running') return;
+  await Promise.race([ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 600))]);
 }
 
 export const canPlayNow = () => context?.state === 'running';

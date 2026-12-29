@@ -495,7 +495,10 @@ await runAll({
     const { page, addNote, close } = await open();
     await addNote();
     await page.getByText('total nightmare').waitFor();
-    await page.waitForFunction(async () => (await (await import('./js/store.js')).loadNotes())[0]?.voice?.blob.size > 1000);
+    await page.evaluate(async () => {
+      const { loadNotes } = await import('./js/store.js');
+      while (!((await loadNotes())[0]?.voice?.blob.size > 1000)) await new Promise((r) => setTimeout(r, 100));
+    });
     await page.reload();
     await page.getByText('total nightmare').waitFor();
     assert.equal(await page.locator('.wave input').isDisabled(), false, 'the audio is kept too');

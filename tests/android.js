@@ -2,7 +2,7 @@
 // hears that app and the microphone, and that shared notes arrive.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fakeGemini, heard, micWorks, start, status, talk } from './pill.js';
@@ -60,9 +60,10 @@ try {
   // Android's own "share your screen?" prompt.
   await until('the pill window', () => {
     if (/Fala pill/.test(sh('dumpsys window windows'))) return true;
-    const ui = (sh('uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml').match(/<node[^>]*>/g) ?? []);
+    const ui = (sh('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml 2>/dev/null; true').match(/<node[^>]*>/g) ?? []);
     const yes = ui.find((n) => /text="(Start( now)?|Start recording|Share screen|Next)"/i.test(n));
     const at = yes?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number);
+    if (at) console.log(`      tapping ${yes.match(/text="([^"]*)"/)[1]}`);
     if (at) sh(`input tap ${(at[0] + at[2]) >> 1} ${(at[1] + at[3]) >> 1}`);
     return false;
   });
@@ -114,7 +115,10 @@ try {
   console.log('all good');
 } catch (err) {
   shot('failed');
-  console.log(adb('logcat', '-d', '-t', '400').split('\n').filter((l) => /fala|AndroidRuntime|MediaProjection|chromium/i.test(l)).slice(-60).join('\n'));
+  const log = adb('logcat', '-d', '-b', 'all');
+  writeFileSync(join(shots, 'android-log.txt'), log);
+  console.log('Crashes:\n' + adb('logcat', '-d', '-b', 'crash').split('\n').slice(0, 80).join('\n'));
+  console.log('Fala:\n' + log.split('\n').filter((l) => /srakim|\bFala\b|has died|surfaceflinger.*(abort|crash)/i.test(l)).slice(-60).join('\n'));
   console.error(err);
   process.exit(1);
 }
