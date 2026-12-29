@@ -25,7 +25,11 @@ export const fakeGemini = () => {
       }
       if (msg.realtimeInput?.audio) {
         this.heard++;
-        if (/[^A=]/.test(msg.realtimeInput.audio.data)) this.loud++;
+        const raw = atob(msg.realtimeInput.audio.data);
+        const pcm = new Int16Array(Uint8Array.from(raw, (c) => c.charCodeAt(0)).buffer);
+        const peak = pcm.reduce((max, v) => Math.max(max, Math.abs(v)), 0);
+        if (peak > 300) this.loud++;
+        this.peak = Math.max(this.peak ?? 0, peak);
       }
     }
     close() {}
@@ -33,7 +37,7 @@ export const fakeGemini = () => {
   localStorage.setItem('fala.key', '"test"');
 };
 
-export const heard = (pill) => pill.evaluate(() => window.links.map(({ to, heard, loud }) => ({ to, heard, loud })));
+export const heard = (pill) => pill.evaluate(() => window.links.map(({ to, heard, loud, peak }) => ({ to, heard, loud, peak })));
 
 export async function talk(pill) {
   await pill.evaluate(() => {

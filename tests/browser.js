@@ -359,8 +359,9 @@ await runAll({
       return { en: a, enSilent: b, pt: c, ptSilent: d };
     };
     for (let i = 0; i < 60 && (pt.chunks < 5 || en.chunks < 5); i++) await page.waitForTimeout(200);
+    const audio = await page.evaluate(async () => (await import('./js/audio.js')).audioContext().state);
     const quiet = await during(() => {});
-    assert.ok(quiet.ptSilent < quiet.pt / 2, `nothing playing: your voice goes out (${JSON.stringify(quiet)})`);
+    assert.ok(quiet.ptSilent < quiet.pt / 2, `nothing playing: your voice goes out (${JSON.stringify(quiet)}, audio ${audio})`);
     const loud = await during(() => page.evaluate(() => (window.volume.gain.value = 0.5)));
     assert.ok(loud.en > 10 && loud.enSilent < 3, `playing: it goes to the English side (${JSON.stringify(loud)})`);
     assert.ok(loud.ptSilent >= loud.pt * 0.8, `and the microphone waits (${JSON.stringify(loud)})`);

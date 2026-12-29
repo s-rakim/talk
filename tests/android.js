@@ -57,7 +57,9 @@ async function until(what, test, tries = 40) {
 
 adb('install', '-r', '-g', process.env.FALA_APK);
 sh(`appops set ${PKG} SYSTEM_ALERT_WINDOW allow`);
-sh('settings put global hidden_api_policy 1');
+// The emulator is slow enough for other apps to be reported as frozen, and that
+// popup covers and dims everything.
+sh('settings put global hide_error_dialogs 1');
 sh(`am start -W -n ${PKG}/.MainActivity`);
 
 const [device] = await _android.devices();

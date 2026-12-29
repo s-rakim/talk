@@ -80,7 +80,9 @@ if (process.platform === 'win32') {
     const cards = await pill.evaluate(async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput').length);
     await start(pill, 'system');
     await pill.waitForTimeout(2000);
-    assert.equal((await heard(pill)).length, 0, 'waits while the computer is quiet');
+    const early = await heard(pill);
+    console.log(`      sound cards: ${cards}, before playing anything: ${JSON.stringify(early)}`);
+    assert.equal(early.length, 0, 'waits while the computer is quiet');
     const sound = fixture('en.wav').replaceAll("'", "''");
     spawn('powershell', ['-NoProfile', '-Command', `(New-Object Media.SoundPlayer '${sound}').PlaySync()`], { stdio: 'inherit' });
     const got = await pill.waitForFunction(() => window.links.some((l) => l.loud > 25), null, { timeout: 15000 }).then(() => true, () => false);
