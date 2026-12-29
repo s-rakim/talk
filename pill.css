@@ -1,55 +1,76 @@
 @font-face { font-family: Gabarito; src: url(fonts/gabarito.woff2) format('woff2'); font-weight: 400 900; }
 @font-face { font-family: Gabarito; src: url(fonts/gabarito-ext.woff2) format('woff2'); font-weight: 400 900; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20AB; }
 
-:root { --tint: rgb(var(--day) / .66); --rim: rgb(255 255 255 / .95); --low: rgb(12 90 96 / .22); --edge: rgb(255 255 255 / .5); --chosen: #fff; }
-.dark { --tint: rgb(var(--night) / .62); --rim: rgb(255 255 255 / .34); --low: rgb(150 210 225 / .16); --edge: rgb(255 255 255 / .13); --chosen: rgb(255 255 255 / .16); }
-/* Phones that can't blur behind a window get a more solid pill. */
+:root { --tint: rgb(var(--day) / .62); --rim: rgb(255 255 255 / .95); --low: rgb(12 90 96 / .22); --edge: rgb(255 255 255 / .5); --chosen: #fff; }
+.dark { --tint: rgb(var(--night) / .58); --rim: rgb(255 255 255 / .34); --low: rgb(150 210 225 / .16); --edge: rgb(255 255 255 / .13); --chosen: rgb(255 255 255 / .16); }
+/* Devices that can't blur behind a window get denser glass. */
 .solid { --tint: rgb(var(--day) / .95); }
 .dark.solid { --tint: rgb(var(--night) / .95); }
 
 * { box-sizing: border-box; margin: 0; }
 html, body { background: transparent; overflow: hidden; }
-body { font: 500 16px/1.4 Gabarito, system-ui, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; }
-button { border: 0; padding: 0; background: none; color: inherit; font: inherit; -webkit-tap-highlight-color: transparent; transition: scale .15s cubic-bezier(.23, 1, .32, 1); }
+body { width: max-content; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font: 500 16px/1.4 Gabarito, system-ui, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; }
+/* Near the bottom or right edge everything grows the other way. */
+body.up { flex-direction: column-reverse; }
+body.right { align-items: flex-end; }
+button, fieldset { border: 0; padding: 0; min-width: 0; }
+button { background: none; color: inherit; font: inherit; -webkit-tap-highlight-color: transparent; transition: scale .15s cubic-bezier(.23, 1, .32, 1); }
 button:active { scale: .96; }
-svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
+button:focus-visible, input:focus-visible + span { outline: 3px solid var(--ring); outline-offset: 1px; }
+legend { position: absolute; clip-path: inset(50%); }
+svg { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
 [hidden] { display: none !important; }
 
-/* A lit top edge, a cool bounce along the bottom: the same glass as the app. */
-#pill {
-  border-radius: 30px;
-  background: linear-gradient(rgb(255 255 255 / .16), rgb(255 255 255 / 0) 40%), var(--tint);
-  box-shadow: inset 0 1.5px 1px var(--rim), inset 0 0 0 1px var(--edge), inset 0 -10px 14px -10px var(--low), inset 7px 0 10px -9px var(--low), inset -7px 0 10px -9px var(--low);
-  padding: 6px;
-}
-#pill[data-size=small] { width: 172px; }
-#pill[data-size=large] { width: 340px; }
-.top { height: 48px; display: flex; align-items: center; gap: 2px; }
-#go { width: 48px; height: 48px; flex: none; border-radius: 50%; display: grid; place-items: center; background: #ffc02e; color: #2a1c00; box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .55), inset 0 -3px 5px rgb(160 90 0 / .26); }
-#go .bars { transform-origin: center; scale: 1 calc(.72 + var(--level, 0) * .5); }
-#go .stop { fill: currentColor; display: none; }
-.live #go { background: #c2371f; color: #fff; box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .3); outline: calc(var(--level, 0) * 5px) solid rgb(194 55 31 / .3); }
-.live #go .bars { display: none; }
-.live #go .stop { display: block; }
-#status { flex: 1; min-width: 0; padding-inline: 10px 4px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini { width: 42px; height: 48px; flex: none; border-radius: 21px; display: grid; place-items: center; }
-.mini svg { width: 20px; height: 20px; }
-[data-size=small] .wide { display: none; }
-[data-aloud=true] .off, [data-aloud=false] .on { display: none; }
-#source { border: 0; padding: 3px; margin: 6px 4px 4px; display: flex; border-radius: 20px; background: var(--well); }
-#source legend { position: absolute; clip-path: inset(50%); }
-#source label { position: relative; flex: 1 1 auto; }
-#source input { position: absolute; inset: 0; margin: 0; opacity: 0; }
-#source span { display: grid; place-items: center; min-height: 38px; padding: 0 8px; border-radius: 17px; font-size: 14px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
-#source :checked + span { background: var(--chosen); color: var(--ink); box-shadow: 0 1px 3px rgb(4 30 33 / .22); }
-#source :focus-visible + span { outline: 3px solid var(--ring); }
-[data-size=small] #source { display: none; }
-#captions { max-height: 216px; overflow-y: auto; overscroll-behavior: contain; padding: 6px 12px 10px; display: grid; gap: 12px; user-select: text; }
-#captions p { font-size: 18px; line-height: 1.36; overflow-wrap: anywhere; }
-#captions .heard { font-size: 14px; font-weight: 400; color: var(--ink-2); margin-top: 2px; }
-#hint { display: block; width: calc(100% - 12px); margin: 4px 6px 6px; min-height: 44px; padding: 8px 14px; border-radius: 22px; background: var(--well); font-size: 15px; font-weight: 600; line-height: 1.3; }
-@media (prefers-reduced-motion: reduce) { #go .bars { scale: 1 1; } button:active { scale: 1; } }
+/* A lit top edge and a cool bounce along the bottom: the same glass as the app. */
+.glass { background: linear-gradient(rgb(255 255 255 / .18), rgb(255 255 255 / 0) 46px), var(--tint); box-shadow: inset 0 1.5px 1px var(--rim), inset 0 0 0 1px var(--edge), inset 0 -10px 14px -10px var(--low), inset 7px 0 10px -9px var(--low), inset -7px 0 10px -9px var(--low); }
+
+#pill { width: 340px; height: 60px; border-radius: 30px; padding: 6px; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+[data-size=orb] #pill { width: 60px; }
+#orb { display: none; width: 48px; height: 48px; border-radius: 50%; place-items: center; background: var(--ipe); color: var(--ipe-ink); box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .55), inset 0 -3px 5px rgb(160 90 0 / .26); }
+.on #orb { background: var(--accent); color: #fff; box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .3), 0 0 0 calc(var(--level, 0) * 6px) rgb(255 255 255 / .35); }
+#orb .bars { transform-origin: center; scale: 1 calc(.7 + var(--level, 0) * .55); }
+[data-size=orb] #orb { display: grid; }
+[data-size=orb] #pill > :not(#orb) { display: none; }
+#go { height: 48px; min-width: 100px; padding: 0 18px 0 12px; border-radius: 24px; display: flex; align-items: center; gap: 6px; font-weight: 700; background: var(--ipe); color: var(--ipe-ink); box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .55), inset 0 -3px 5px rgb(160 90 0 / .26); }
+#go path, #go rect { fill: currentColor; }
+#go .stop, .on #go .play { display: none; }
+.on #go { background: var(--annatto-solid); color: #fff; box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .3), 0 0 0 calc(var(--level, 0) * 4px) rgb(194 55 31 / .3); }
+.on #go .stop { display: block; }
+.mini { width: 44px; height: 48px; flex: none; border-radius: 22px; display: grid; place-items: center; }
+.mini + .mini { margin-left: -6px; }
+.seg { display: flex; padding: 3px; border-radius: 22px; background: var(--well); }
+.seg label { position: relative; flex: 1 1 auto; }
+.seg input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+.seg span { display: grid; place-items: center; min-height: 38px; padding: 0 12px; border-radius: 19px; font-size: 15px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+.seg :checked + span { background: var(--chosen); color: var(--ink); box-shadow: 0 1px 3px rgb(4 30 33 / .22); }
+
+/* The panel pours out of the pill. */
+#panel { width: 340px; border-radius: 28px; padding: 10px; transform-origin: 50% 0; animation: emerge .36s cubic-bezier(.32, .72, 0, 1); }
+.up #panel { transform-origin: 50% 100%; --from: 26px; }
+@keyframes emerge { from { opacity: 0; transform: translateY(var(--from, -26px)) scale(.86, .4); filter: blur(5px); } }
+#panel > div { display: none; }
+#panel[data-view=options] [data-view=options], #panel[data-view=reply] [data-view=reply], #panel[data-view=message] [data-view=message] { display: grid; gap: 8px; }
+.links { display: flex; justify-content: space-between; gap: 8px; }
+.links button, #act { min-height: 44px; padding: 0 14px; border-radius: 22px; font-weight: 600; }
+.links .main, #act { background: var(--ipe); color: var(--ipe-ink); }
+#message, #reply-text { padding: 6px 8px 2px; line-height: 1.4; text-wrap: pretty; }
+#reply-text { min-height: 56px; max-height: 180px; overflow-y: auto; font-size: 18px; }
+#panel[data-view=captions] #captions { display: block; }
+#captions { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 6px 8px; -webkit-mask-image: linear-gradient(#0000, #000 26px); mask-image: linear-gradient(#0000, #000 26px); }
+#captions > div { padding-block: 8px; }
+#captions p { font-size: 20px; line-height: 1.34; overflow-wrap: anywhere; }
+#captions .heard { margin-top: 3px; font-size: 14px; line-height: 1.4; font-weight: 400; color: var(--ink-2); }
+/* Words surface as they're spoken. */
+#captions i { font-style: normal; animation: surface .4s cubic-bezier(.23, 1, .32, 1); }
+@keyframes surface { from { opacity: 0; filter: blur(4px); } }
 
 /* On Windows the page itself is the drag handle. */
-.desktop #status { -webkit-app-region: drag; height: 48px; line-height: 48px; }
-.desktop #captions { max-height: 320px; }
+.desktop #pill { -webkit-app-region: drag; }
+.desktop #pill > * { -webkit-app-region: no-drag; }
+.desktop #orb { width: 40px; }
+@media (prefers-reduced-motion: reduce) {
+  #orb .bars { scale: 1 1; }
+  button:active { scale: 1; }
+  @keyframes emerge { from { opacity: 0; } }
+  @keyframes surface { from { opacity: 0; } }
+}

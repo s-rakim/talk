@@ -106,6 +106,7 @@
           <select id="voiceOut"></select>
         </div>
       </div>
+      <p class="help">Own voices are copied from each recording as it’s translated, so there’s nothing to set up.</p>
 
       <fieldset class="looks">
         <legend>Appearance</legend>
@@ -123,8 +124,6 @@
       </fieldset>
 
       <label class="switch"><span>Play translations as they arrive</span><input type="checkbox" role="switch" id="autoplay"></label>
-      <label class="switch"><span>Keep the speaker’s own voice<small>Starts speaking almost at once. Turn it off for a studio voice, which takes longer to start.</small></span><input type="checkbox" role="switch" id="ownVoice"></label>
-
       <div class="sheet-foot">
         <button class="quiet danger" type="button" id="clear">Delete all notes</button>
         <button class="solid" id="save">Save settings</button>
@@ -157,7 +156,6 @@
       <button class="round" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
     <button class="choice" data-source="mic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg><span>Microphone<small>Someone in the room, or a call on speaker</small></span></button>
-    <button class="choice" data-source="apps" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-float"/></svg><span>Other apps and microphone<small>A pill floats over WhatsApp, or any app, and translates both sides</small></span></button>
     <button class="choice" data-source="both"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-tab"/></svg><span>Browser tab and microphone<small>Their side from WhatsApp Web, yours from the mic</small></span></button>
   </dialog>
 

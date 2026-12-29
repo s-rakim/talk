@@ -23,13 +23,11 @@ import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
-import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
-import java.io.File
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -199,17 +197,7 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
-        fun share(name: String, data: String) {
-            val dir = File(cacheDir, "voice").apply { deleteRecursively(); mkdirs() }
-            val file = File(dir, File(name).name).apply { writeBytes(Base64.decode(data, Base64.NO_WRAP)) }
-            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.files", file)
-            val send = Intent(Intent.ACTION_SEND)
-                .setType("audio/mpeg")
-                .putExtra(Intent.EXTRA_STREAM, uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            send.clipData = ClipData.newRawUri(name, uri)
-            runOnUiThread { startActivity(Intent.createChooser(send, null)) }
-        }
+        fun share(name: String, data: String) = shareVoice(name, data)
 
         @JavascriptInterface
         fun floatPill() = runOnUiThread { this@MainActivity.floatPill() }

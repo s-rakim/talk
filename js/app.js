@@ -1,10 +1,11 @@
-import { audioType, canPlayNow, decode, forUpload, packVoice, Recorder, StreamPlayer, unlock } from './audio.js';
+import { audioType, canPlayNow, decode, forUpload, packVoice, StreamPlayer, unlock } from './audio.js';
 import { checkKey, FalaError, speak, SPEECH_RATE, translateNote } from './gemini.js';
 import { Glass } from './glass.js';
 import { joinSentences, LANGUAGES, matchLanguage, same, shortName } from './languages.js';
 import { closeSources, Interpreter, openSources, retell } from './live.js';
 import { native } from './native.js';
-import { base64ToBytes, bytesToBase64 } from './pcm.js';
+import { base64ToBytes, bytesToBase64, encodeWav, peaksOf, toFloat } from './pcm.js';
+import { Reply } from './reply.js';
 import { clearNotes, deleteNote, loadNotes, saveNote, settings } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -523,7 +524,7 @@ async function work(note) {
 
     // A note from someone else starts talking right away, while its text is
     // still being written.
-    if (decoded && !note.recorded && settings.autoplay && settings.ownVoice && canPlayNow() && !player.playing) {
+    if (decoded && !note.recorded && settings.autoplay && settings.voiceIn === 'own' && canPlayNow() && !player.playing) {
       note.early = tellNow(note, decoded, mine);
     }
 
@@ -556,6 +557,9 @@ async function work(note) {
     if (err.code === 'key') openSettings('', err.message);
   }
 }
+
+// "own" only works live, so a studio voice stands in when that's unavailable.
+const studio = (voice, spare) => (voice === 'own' ? spare : voice);
 
 const toPcm = (samples) => Int16Array.from(samples, (s) => Math.max(-1, Math.min(1, s)) * 0x7fff);
 
@@ -602,7 +606,7 @@ async function voiceFor(note, aloud = false, decoded = null) {
 
   try {
     let told = await early?.told;
-    if (!early && settings.ownVoice && !note.mine) {
+    if (!early && settings.voiceIn === 'own' && !note.mine) {
       const { samples } = decoded ?? await decode(note.original.blob);
       told = await retell({ key: settings.key, samples: toPcm(samples), target: lang, onChunk, signal }).then(() => true, (err) => {
         console.warn('Own voice unavailable', err);
@@ -616,7 +620,7 @@ async function voiceFor(note, aloud = false, decoded = null) {
         player.release(stream);
         stream = newStream(view, aloud);
       }
-      await speak({ key: settings.key, text, lang, voice: note.mine ? settings.voiceOut : settings.voiceIn, onChunk, signal });
+      await speak({ key: settings.key, text, lang, voice: note.mine ? studio(settings.voiceOut, 'Puck') : studio(settings.voiceIn, 'Orus'), onChunk, signal });
     }
     stream.end();
     note.voice = await packVoice(stream.samples(), SPEECH_RATE);
@@ -645,7 +649,7 @@ async function voiceFor(note, aloud = false, decoded = null) {
 
 /* Recording */
 
-const recorder = new Recorder();
+let reply = null;
 let recTimer;
 
 function micTrouble(err) {
@@ -661,27 +665,51 @@ async function startRecording() {
   if (!settings.key) return openSettings('Add your key first, then record your message.');
   player.stop();
   await unlock();
+  let sources;
   try {
-    await recorder.start(setLevel);
+    sources = await openSources('mic');
   } catch (err) {
-    recorder.release();
     return micTrouble(err);
   }
+  const own = settings.voiceOut === 'own';
+  reply = new Reply({ key: settings.key, theirs: own && settings.theirs, sources, onLevel: setLevel });
   $('rec-time').textContent = '0:00';
-  recTimer = setInterval(() => ($('rec-time').textContent = clock(recorder.seconds)), 250);
+  recTimer = setInterval(() => ($('rec-time').textContent = clock(reply.seconds)), 250);
   setMode('recording');
   $('rec-done').focus({ preventScroll: true });
+  await reply.start();
 }
 
 async function endRecording(keep) {
   clearInterval(recTimer);
   setMode('idle');
   $('talk').focus({ preventScroll: true });
-  const seconds = recorder.seconds;
-  const blob = await recorder.stop();
-  if (!keep) return;
-  if (seconds < 0.6) return toast('That was too short to translate. Try a longer message.');
-  addFiles([new File([blob], '', { type: blob.type })], true);
+  const mine = reply;
+  reply = null;
+  if (!keep) return mine.cancel();
+  if (mine.seconds < 0.6) {
+    mine.cancel();
+    return toast('That was too short to translate. Try a longer message.');
+  }
+
+  const note = {
+    id: crypto.randomUUID(), at: Date.now(), kind: 'note', mine: true, lang: settings.mine, to: settings.theirs,
+    pairs: [], slang: [], step: 'Finishing your voice note…', recorded: true,
+  };
+  show(note);
+  toBottom();
+  const { recording, heard, said, voice } = await mine.finish();
+  const blob = new Blob([encodeWav(recording, 16000)], { type: 'audio/wav' });
+  note.original = { blob, type: 'audio/wav', duration: recording.length / 16000, peaks: peaksOf(toFloat(recording)) };
+  if (!voice) {
+    // Someone may have spoken the other language, or the live voice was down.
+    Object.assign(note, { mine: false, lang: null, to: null });
+    queue = queue.then(() => work(note));
+    return;
+  }
+  Object.assign(note, { pairs: [{ o: heard, t: said }], voice: await packVoice(voice), step: '', done: true });
+  repaint(note);
+  persist(clean(note));
 }
 
 /* Live */
@@ -692,7 +720,8 @@ const canCaptureTab = !native && !!navigator.mediaDevices?.getDisplayMedia && ma
 
 function askLive() {
   if (!settings.key) return openSettings('Add your key first, then go live.');
-  if (canCaptureTab || native) return $('source').showModal();
+  if (native) return native.floatPill();
+  if (canCaptureTab) return $('source').showModal();
   startLive('mic');
 }
 
@@ -814,7 +843,7 @@ function openSettings(why = '', error = '') {
   $('key').value = settings.key;
   $('key-error').textContent = error;
   for (const id of ['voiceIn', 'voiceOut']) $(id).value = settings[id];
-  for (const id of ['autoplay', 'ownVoice']) $(id).checked = settings[id];
+  $('autoplay').checked = settings.autoplay;
   for (const name of ['look', 'waves']) document.querySelector(`[name=${name}][value=${settings[name]}]`).checked = true;
   if (!$('settings').open) $('settings').showModal();
   if (why) toast(why);
@@ -845,7 +874,7 @@ async function saveSettings(e) {
   }
   settings.key = key;
   for (const id of ['voiceIn', 'voiceOut']) settings[id] = $(id).value;
-  for (const id of ['autoplay', 'ownVoice']) settings[id] = $(id).checked;
+  settings.autoplay = $('autoplay').checked;
   $('settings').close();
   paintEmpty();
   if (waiting.length) addFiles(waiting.splice(0));
@@ -855,17 +884,17 @@ async function saveSettings(e) {
 function paintEmpty() {
   const ios = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const android = /Android/.test(navigator.userAgent);
-  $('empty-how').textContent = ios
-    ? 'In WhatsApp, hold the voice note, tap Forward, then the share icon, and save it to Files. Then add it here.'
-    : native?.desktop
-      ? 'Drop a voice note on this window. Or tap Go live and float the pill over WhatsApp to translate both sides as they play.'
-    : native
-      ? 'In WhatsApp, hold a voice note, tap Share and pick Fala. Or tap Go live and float the pill over WhatsApp to translate while it plays.'
-    : android
-      ? 'Install Fala from your browser menu. Then in WhatsApp, hold a voice note, tap Share and pick Fala.'
-      : `Download the voice note from WhatsApp Web and drop it on this page. To reply, record in ${shortName(settings.mine)} and send the ${shortName(settings.theirs)} version back.`;
-  $('empty-title').textContent = `Hear it in ${shortName(settings.mine)}. Answer in ${shortName(settings.theirs)}.`;
-  $('empty-go').textContent = settings.key ? 'Choose a voice note' : 'Connect Gemini';
+  const mine = shortName(settings.mine);
+  const theirs = shortName(settings.theirs);
+  $('empty-title').textContent = native ? `Play a voice note. Get it in ${mine}.` : `Hear it in ${mine}. Answer in ${theirs}.`;
+  $('empty-how').textContent = native
+    ? 'Fala floats over WhatsApp and listens while your notes play. Read the translation as it comes in, or have it spoken to you. Nothing to download.'
+    : ios
+      ? 'In WhatsApp, hold the voice note, tap Forward, then the share icon, and save it to Files. Then add it here.'
+      : android
+        ? 'The Android app floats over WhatsApp and translates notes as they play. Or install this page, then share a note to Fala.'
+        : `Tap Go live and pick the WhatsApp Web tab to translate notes as they play. To reply, record in ${mine} and send the ${theirs} version back.`;
+  $('empty-go').textContent = !settings.key ? 'Connect Gemini' : native ? 'Float the pill' : canCaptureTab ? 'Go live' : 'Choose a voice note';
 }
 
 /* Wiring */
@@ -881,7 +910,11 @@ $('file').onchange = (e) => {
   unlock();
   addFiles(files);
 };
-$('empty-go').onclick = () => (settings.key ? $('add').click() : openSettings());
+$('empty-go').onclick = () => {
+  if (!settings.key) openSettings();
+  else if (native || canCaptureTab) askLive();
+  else $('add').click();
+};
 $('talk').onclick = startRecording;
 $('rec-done').onclick = () => endRecording(true);
 $('rec-cancel').onclick = () => endRecording(false);
@@ -901,7 +934,9 @@ for (const radio of document.querySelectorAll('[name=look], [name=waves]')) {
 }
 $('open-settings').onclick = () => openSettings();
 $('settings-form').onsubmit = saveSettings;
-for (const id of ['voiceIn', 'voiceOut']) $(id).append(...VOICES.map((v) => new Option(v, v)));
+for (const [id, own] of [['voiceIn', 'Their own voice'], ['voiceOut', 'My own voice']]) {
+  $(id).append(new Option(own, 'own'), ...VOICES.map((v) => new Option(v, v)));
+}
 for (const id of ['mine', 'theirs']) {
   $(id).append(...LANGUAGES.map(({ code, name }) => new Option(name, code)));
   $(id).onchange = () => setLanguages({ [id]: $(id).value });
@@ -917,12 +952,11 @@ for (const d of document.querySelectorAll('dialog')) {
 for (const b of document.querySelectorAll('[data-source]')) {
   b.onclick = () => {
     $('source').close();
-    if (b.dataset.source === 'apps') native.floatPill();
-    else startLive(b.dataset.source);
+    startLive(b.dataset.source);
   };
 }
 document.querySelector('[data-source=both]').hidden = !canCaptureTab;
-document.querySelector('[data-source=apps]').hidden = !native;
+if (native) $('go-live').innerHTML = `${icon('float')}Float`;
 $('clear').onclick = () => $('confirm-clear').showModal();
 $('clear-yes').onclick = async () => {
   player.stop();

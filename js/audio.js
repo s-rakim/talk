@@ -50,40 +50,6 @@ export async function forUpload(blob, type, decoded) {
   return { bytes: encodeWav(toInt16(decoded.samples), decoded.rate), mime: 'audio/wav' };
 }
 
-export class Recorder {
-  async start(onLevel) {
-    if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-    const ctx = audioContext();
-    this.meter = meter(ctx, ctx.createMediaStreamSource(this.stream), onLevel);
-    this.recorder = new MediaRecorder(this.stream);
-    this.parts = [];
-    this.recorder.ondataavailable = (e) => e.data.size && this.parts.push(e.data);
-    this.recorder.start(250);
-    this.began = performance.now();
-  }
-
-  get seconds() {
-    return (performance.now() - this.began) / 1000;
-  }
-
-  async stop() {
-    const done = new Promise((resolve) => (this.recorder.onstop = resolve));
-    this.recorder.stop();
-    await done;
-    this.release();
-    return new Blob(this.parts, { type: this.recorder.mimeType });
-  }
-
-  release() {
-    this.meter?.();
-    this.stream?.getTracks().forEach((t) => t.stop());
-    if (navigator.audioSession) navigator.audioSession.type = 'playback';
-  }
-}
-
 // Reports loudness from 0 to 1 every frame. Returns a function that stops it.
 export function meter(ctx, node, onLevel) {
   const analyser = ctx.createAnalyser();
@@ -125,6 +91,7 @@ export class StreamPlayer {
   push(int16) {
     this.chunks.push(int16);
     if (!this.sound) return;
+    if (this.ctx.state === 'suspended') this.ctx.resume();
     const buffer = this.ctx.createBuffer(1, int16.length, this.rate);
     buffer.copyToChannel(toFloat(int16), 0);
     const src = this.ctx.createBufferSource();

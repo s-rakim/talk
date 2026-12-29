@@ -1,171 +1,382 @@
-// The pill that floats over other apps on Android. It runs in its own small
-// window; the native side feeds it sound and sizes the window to fit.
-import { unlock } from './audio.js';
-import { shortName } from './languages.js';
-import { Interpreter, openSources } from './live.js';
+// The pill that floats over other apps. The Android and Windows apps show this
+// page in a small window of its own, feed it sound and size the window to fit.
+import { audioContext, packVoice, unlock } from './audio.js';
+import { speak, translateNote } from './gemini.js';
+import { joinSentences, shortName } from './languages.js';
+import { Interpreter, listenTo, loudness, openSources } from './live.js';
 import { native, phoneSources } from './native.js';
+import { bytesToBase64, concatInt16, encodeWav } from './pcm.js';
+import { Reply } from './reply.js';
 import { settings } from './store.js';
 
 const $ = (id) => document.getElementById(id);
-const pill = $('pill');
-let session = null;
-// system: what's playing on the device. mic: the room. both: each to its own side.
+const { body } = document;
+const choose = (name, value) => (document.querySelector(`[name=${name}][value=${value}]`).checked = true);
+
+let on = false; // between Start and Stop
+let session = null; // connected to Gemini right now
 let kind = native.canHearApps() ? settings.source : 'mic';
-let aloud = settings.aloud;
-let quietSince = 0;
+let mode = settings.pillMode;
 
 document.documentElement.classList.toggle('solid', !native.blurs());
 document.documentElement.classList.toggle('desktop', !!native.desktop);
+$('system-name').textContent = native.desktop ? 'PC audio' : 'Phone audio';
 
-function say(text) {
-  $('status').textContent = text;
+/* Window */
+
+const rect = (el) => (el.hidden ? null : [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]);
+function fit() {
+  native.shape(JSON.stringify({ w: body.offsetWidth, h: body.offsetHeight, pill: rect($('pill')), panel: rect($('panel')) }));
+}
+const watcher = new ResizeObserver(fit);
+for (const el of [$('pill'), $('panel'), body]) watcher.observe(el);
+
+// Which way there's room to grow, asked just before growing.
+function face() {
+  const where = native.where();
+  body.classList.toggle('up', where.includes('low'));
+  body.classList.toggle('right', where.includes('right'));
+}
+
+let idle;
+function size(to) {
+  if (body.dataset.size !== to) {
+    face();
+    body.dataset.size = to;
+  }
+  restless();
+}
+// While it's waiting for sound it shrinks out of the way.
+function restless() {
+  clearTimeout(idle);
+  idle = setTimeout(() => on && $('panel').hidden && size('orb'), 5000);
+}
+
+function view(name) {
+  const panel = $('panel');
+  if (!name) panel.hidden = true;
+  else {
+    if (panel.hidden) face();
+    panel.dataset.view = name;
+    panel.hidden = false;
+    size('open');
+  }
+  fit();
+}
+
+function message(text, label, act) {
+  $('message').textContent = text;
+  $('act').hidden = !label;
+  $('act').textContent = label ?? '';
+  $('act').onclick = act;
+  view('message');
 }
 
 function paint() {
-  document.querySelector(`[name=source][value=${kind}]`).checked = true;
-  pill.dataset.aloud = aloud;
-  pill.classList.toggle('live', !!session);
-  $('go').setAttribute('aria-label', session ? 'Stop translating' : 'Start translating');
-  $('aloud').setAttribute('aria-label', aloud ? 'Stop speaking translations' : 'Speak translations');
-  $('less').setAttribute('aria-label', pill.dataset.size === 'large' ? 'Shrink the pill' : 'Close the pill');
+  body.classList.toggle('on', on);
+  $('go').querySelector('span').textContent = on ? 'Stop' : 'Start';
+  choose('mode', mode);
+  choose('source', kind);
+}
+const level = (v) => body.style.setProperty('--level', v.toFixed(2));
+
+/* Captions */
+
+// Adds only what's new, so words can fade in without the rest flickering.
+function flow(el, text) {
+  const shown = el.dataset.text ?? '';
+  if (text === shown) return;
+  if (!text.startsWith(shown)) el.replaceChildren();
+  const fresh = document.createElement('i');
+  fresh.textContent = text.startsWith(shown) ? text.slice(shown.length) : text;
+  el.append(fresh);
+  el.dataset.text = text;
 }
 
-function resize(size) {
-  pill.dataset.size = size;
-  paint();
-}
-new ResizeObserver(() => native.size(pill.offsetWidth, pill.offsetHeight)).observe(pill);
-
-function hint(text, act) {
-  $('hint').hidden = !text;
-  $('hint').textContent = text;
-  $('hint').onclick = act;
-}
-
+let turnsShown = [];
 function show(turns) {
+  if (mode !== 'read' || !turns.length) return;
   const box = $('captions');
-  box.hidden = !turns.length;
-  box.replaceChildren(...turns.slice(-6).map((turn) => {
-    const row = document.createElement('div');
-    const said = document.createElement('p');
-    said.dir = 'auto';
-    said.lang = turn.to;
-    said.textContent = turn.t;
-    row.append(said);
-    if (turn.o) {
+  turns.forEach((turn, i) => {
+    let row = turnsShown[i];
+    if (!row) {
+      row = turnsShown[i] = document.createElement('div');
+      const said = document.createElement('p');
       const heard = document.createElement('p');
       heard.className = 'heard';
-      heard.dir = 'auto';
-      heard.textContent = turn.o;
-      row.append(heard);
+      for (const [p, lang] of [[said, turn.to], [heard, turn.from]]) {
+        p.dir = 'auto';
+        p.lang = lang;
+      }
+      row.append(said, heard);
+      box.append(row);
     }
-    return row;
-  }));
-  box.scrollTop = box.scrollHeight;
+    flow(row.firstChild, turn.t);
+    flow(row.lastChild, turn.o);
+  });
+  if ($('panel').hidden || $('panel').dataset.view !== 'captions') view('captions');
+  box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+}
+function forget() {
+  turnsShown = [];
+  $('captions').replaceChildren();
 }
 
+/* Listening */
+
+const QUIET = 0.003;
+let deaf = null; // stops hearing the device
+let relay = null; // where its sound goes while connected
+let lastLoud = -1e9;
+let flushed = true;
+let before = []; // the half second before sound was noticed
+let viaMic = false; // the app that's playing keeps its sound private
+
 async function start() {
-  if (!settings.key) {
-    resize('large');
-    say('Connect Gemini first');
-    hint('Open Fala to add your key', () => native.openApp());
+  if (!settings.key) return message('Fala needs your Gemini key before it can translate.', 'Open Fala', () => native.openApp());
+  if (kind !== 'mic' && !native.canHearApps()) {
+    if (native.askForApps) return native.askForApps();
+    kind = 'mic';
+  }
+  await unlock();
+  on = true;
+  forget();
+  paint();
+  if (kind !== 'system') {
+    message('Listening…');
+    return connect(native.desktop ? await sourcesHere() : phoneSources(kind));
+  }
+  try {
+    const { system } = native.desktop ? await sourcesHere() : phoneSources('system');
+    if (!system) return;
+    deaf = await listenTo(system, (slice) => hear(slice, loudness(slice) > QUIET), stop);
+    message(mode === 'read' ? 'Play a voice note. The translation shows up here.' : 'Play a voice note and you’ll hear it translated.');
+    setTimeout(() => on && $('panel').dataset.view === 'message' && !session && view(null), 4000);
+  } catch (err) {
+    stop();
+    message(err.message);
+  }
+}
+
+async function sourcesHere() {
+  try {
+    return await openSources(kind);
+  } catch (err) {
+    console.warn('Sound', err.name, err.message);
+    stop();
+    message(
+      kind === 'mic' ? 'Fala can’t use the microphone. Allow it in Windows settings, under Privacy.' : 'This computer isn’t sharing its sound.',
+      kind === 'mic' ? null : 'Use the microphone',
+      () => pickSource('mic').then(start),
+    );
+    return {};
+  }
+}
+
+// Waits for sound and only then connects. The connection is kept for a while
+// afterwards so the next note in a row starts without any delay.
+function hear(slice, loud) {
+  const now = performance.now();
+  if (loud) lastLoud = now;
+  const since = now - lastLoud;
+  if (since < 1500) {
+    if (!session) {
+      connect({ system: { listen: (cb) => (relay = cb), stop: () => (relay = null) } }).catch(() => {});
+      before.forEach((s) => relay?.(s));
+      before = [];
+    }
+    relay?.(slice);
+    flushed = false;
     return;
   }
-  resize('large');
-  hint('');
-  show([]);
-  say('Connecting…');
-  await unlock();
-  const mineNow = shortName(settings.mine);
+  before.push(slice);
+  if (before.length > 12) before.shift();
+  if (!flushed) {
+    flushed = true;
+    level(0);
+    session?.flush();
+  }
+  if (since > 90000) session?.stop();
+}
+
+async function connect(sources) {
+  if (!sources.system && !sources.mic) return;
   const run = (session = new Interpreter({
     key: settings.key,
     mine: settings.mine,
     theirs: settings.theirs,
-    oneWay: kind === 'system',
-    aloud,
-    onLevel: (v, from) => {
-      if (from !== 'mic' || v > 0.05) pill.style.setProperty('--level', v.toFixed(2));
-      if (v > 0.015) {
-        quietSince = performance.now();
-        if (!$('hint').hidden) hint('');
-      } else if (kind === 'system' && session && performance.now() - quietSince > 8000) {
-        hint('Not hearing anything? Some apps block this. Use the microphone', () => change('mic'));
-      }
-    },
-    onTurns: (turns) => {
-      say(`Into ${mineNow}`);
-      show(turns);
-    },
+    oneWay: !sources.mic,
+    aloud: mode === 'listen',
+    onLevel: level,
+    onTurns: show,
     onEnd: (turns, err) => {
       if (session !== run) return;
       session = null;
-      pill.style.setProperty('--level', 0);
-      say(err ? 'Stopped' : 'Translate');
-      hint(err?.message ?? '', () => start());
-      paint();
+      level(0);
+      const waiting = on && kind === 'system';
+      if (waiting && (!err || performance.now() - lastLoud > 5000)) return;
+      stop();
+      if (err) message(err.message, 'Try again', start);
     },
   }));
+  forget();
+  try {
+    await run.start(sources);
+    if (kind !== 'system' && session === run) message(`Listening for ${shortName(settings.mine)} and ${shortName(settings.theirs)}.`);
+  } catch (err) {
+    stop();
+    message(err.message, 'Try again', start);
+  }
+}
+
+function stop() {
+  on = false;
+  deaf?.();
+  deaf = null;
+  relay = null;
+  lastLoud = -1e9;
+  if (viaMic) native.hush('mic');
+  viaMic = false;
+  const open = session;
+  session = null;
+  open?.stop();
+  level(0);
   paint();
-  try {
-    await run.start(native.desktop ? await computerSources() : phoneSources(kind));
-    quietSince = performance.now();
-    if (session === run) say({ system: 'Hearing apps', mic: 'Hearing the mic', both: 'Hearing both' }[kind]);
-  } catch (err) {
-    say('Couldn’t connect');
-    hint(err.message, () => start());
-  }
 }
 
-async function computerSources() {
-  try {
-    return await openSources(kind);
-  } catch (err) {
-    if (kind === 'mic') throw err;
-    console.warn('System sound', err.name, err.message);
-    throw new Error('This computer isn’t sharing its sound. Pick the microphone instead.');
-  }
-}
-
-// What to switch to once the phone has agreed to share its sound.
-let wanted = 'system';
-
-function change(to) {
-  if (to !== 'mic' && !native.canHearApps()) {
-    wanted = to;
-    paint();
-    if (native.askForApps) native.askForApps();
-    else hint('This computer can only use the microphone', () => hint(''));
+// Some apps don't let others hear them. If the phone says something is playing
+// and there's only silence, the microphone takes over while it plays.
+let missed = 0;
+setInterval(() => {
+  if (!on || kind !== 'system' || !native.playing) return;
+  // An idle audio context counts as something playing, so it rests in between.
+  if (session?.speaking) return;
+  if (audioContext().state === 'running') return audioContext().suspend();
+  const playing = native.playing();
+  if (viaMic) {
+    viaMic.playing = playing;
     return;
   }
-  settings.source = kind = to;
-  hint('');
-  const running = !!session;
-  session?.stop();
-  paint();
-  if (running) start();
+  missed = playing && performance.now() - lastLoud > 1000 ? missed + 1 : 0;
+  if (missed < 3) return;
+  missed = 0;
+  viaMic = { playing: true };
+  const { mic } = phoneSources('mic');
+  mic.listen((slice) => viaMic && hear(slice, viaMic.playing));
+  message('This app keeps its sound private, so Fala is using the microphone. Turn the volume up.');
+}, 300);
+
+/* Replies */
+
+let reply = null;
+
+async function record() {
+  if (!settings.key) return start();
+  if (on) stop();
+  await unlock();
+  const sources = native.desktop ? await openSources('mic').catch(() => null) : phoneSources('mic');
+  if (!sources) return message('Fala can’t use the microphone. Allow it in Windows settings, under Privacy.');
+  const own = settings.voiceOut === 'own';
+  const mine = (reply = new Reply({
+    key: settings.key,
+    theirs: own && settings.theirs,
+    sources,
+    onLevel: level,
+    onText: (text) => {
+      $('reply-text').textContent = text;
+      $('reply-text').scrollTop = 1e6;
+    },
+  }));
+  $('reply-text').textContent = `Speak ${shortName(settings.mine)} now…`;
+  $('reply-lang').textContent = shortName(settings.theirs);
+  $('reply-done').disabled = false;
+  view('reply');
+  await mine.start();
 }
 
-$('go').onclick = () => (session ? session.stop() : start());
-$('source').onchange = (e) => change(e.target.value);
-$('system-name').textContent = native.desktop ? 'PC audio' : 'Phone audio';
-$('aloud').onclick = () => {
-  settings.aloud = aloud = !aloud;
-  session?.setAloud(aloud);
-  paint();
+async function finishReply() {
+  const mine = reply;
+  if (!mine) return;
+  reply = null;
+  $('reply-done').disabled = true;
+  try {
+    const { recording, voice } = await mine.finish();
+    let pcm = voice;
+    if (!pcm) {
+      message('Making your voice note…');
+      const note = await translateNote({
+        key: settings.key, bytes: encodeWav(recording, 16000), mime: 'audio/wav', mine: settings.mine, theirs: settings.theirs,
+      });
+      if (note.lang === 'none') throw new Error('No one’s speaking in this recording. Try again.');
+      const parts = [];
+      await speak({
+        key: settings.key,
+        text: joinSentences(note.pairs.map((p) => p.t), settings.theirs),
+        lang: settings.theirs,
+        voice: settings.voiceOut === 'own' ? 'Puck' : settings.voiceOut,
+        onChunk: (c) => parts.push(c),
+      });
+      pcm = concatInt16(parts);
+    }
+    const { blob } = await packVoice(pcm);
+    const name = `fala-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.mp3`;
+    await native.share(name, bytesToBase64(new Uint8Array(await blob.arrayBuffer())));
+    if (native.desktop) message('Saved to Downloads. Drag it into the chat.');
+    else view(null);
+  } catch (err) {
+    message(err.message, 'Record again', record);
+  }
+}
+
+/* Buttons */
+
+$('orb').onclick = () => {
+  size('open');
+  if (!on) view('options');
 };
-$('less').onclick = () => {
-  if (pill.dataset.size === 'small') return native.close();
-  session?.stop();
-  hint('');
-  show([]);
-  say('Translate');
-  resize('small');
+$('go').onclick = () => {
+  restless();
+  if (!on) return start();
+  stop();
+  if ($('panel').hidden || $('panel').dataset.view === 'message') view('options');
+};
+$('mode').onchange = (e) => {
+  settings.pillMode = mode = e.target.value;
+  session?.setAloud(mode === 'listen');
+  if (mode === 'read' && session) show(session.log.pairs());
+  else if (on) view(null);
+  restless();
 };
 
-// The phone calls this if it has to stop listening, or gains access to apps.
-window.falaStopped = (why) => {
-  session?.stop(new Error(why));
+async function pickSource(to) {
+  settings.source = kind = to;
+  paint();
+}
+$('source').onchange = (e) => pickSource(e.target.value);
+$('reply').onclick = record;
+$('reply-cancel').onclick = () => {
+  reply?.cancel();
+  reply = null;
+  view('options');
 };
-window.falaHearsApps = () => change(wanted);
+$('reply-done').onclick = finishReply;
+$('less').onclick = () => {
+  view(null);
+  size('orb');
+};
+$('open-app').onclick = () => native.openApp();
+$('close').onclick = () => {
+  stop();
+  native.close();
+};
+
+// The phone calls these when it has to stop listening, or gains access to apps.
+window.falaStopped = (why) => {
+  if (!on || viaMic) return;
+  stop();
+  message(why, 'Start again', start);
+};
+window.falaHearsApps = () => start();
 
 paint();
+view('options');

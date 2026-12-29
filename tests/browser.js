@@ -20,7 +20,7 @@ const sse = (events) => events.map((e) => `data: ${JSON.stringify(e)}\r\n\r\n`).
 const site = await serve();
 const browser = await launch();
 
-async function open({ key = 'good', reply = PT, ownVoice = false, options } = {}) {
+async function open({ key = 'good', reply = PT, ownVoice = false, options, path = '', init } = {}) {
   const tab = await newPage(browser, options);
   const { page } = tab;
   const seen = { reads: [], speaks: [], live: [] };
@@ -69,6 +69,10 @@ async function open({ key = 'good', reply = PT, ownVoice = false, options } = {}
         link.to = msg.setup.generationConfig.translationConfig.targetLanguageCode;
         setTimeout(() => ws.send(JSON.stringify({ setupComplete: {} })), plan.slowConnect ?? 0);
       }
+      if (msg.realtimeInput?.audioStreamEnd) {
+        link.ended = (link.ended ?? 0) + 1;
+        plan.onEnd?.(link);
+      }
       if (msg.realtimeInput?.audio) {
         const pcm = Buffer.from(msg.realtimeInput.audio.data, 'base64');
         link.badSize ||= pcm.length !== 1280;
@@ -84,10 +88,12 @@ async function open({ key = 'good', reply = PT, ownVoice = false, options } = {}
 
   await page.addInitScript(([k, own]) => {
     if (k) localStorage.setItem('fala.key', JSON.stringify(k));
-    localStorage.setItem('fala.ownVoice', own);
+    localStorage.setItem('fala.voiceIn', own ? '"own"' : '"Orus"');
+    localStorage.setItem('fala.voiceOut', own ? '"own"' : '"Puck"');
   }, [key, ownVoice]);
-  await page.goto(site.home);
-  await page.waitForFunction(() => document.querySelector('#theirs-short').textContent);
+  if (init) await page.addInitScript(init);
+  await page.goto(site.home + path);
+  if (!path) await page.waitForFunction(() => document.querySelector('#theirs-short').textContent);
   const addNote = () => page.setInputFiles('#file', NOTE);
   const close = async () => {
     assert.deepEqual(tab.errors, []);
@@ -95,6 +101,32 @@ async function open({ key = 'good', reply = PT, ownVoice = false, options } = {}
   };
   return { ...tab, seen, plan, addNote, close };
 }
+
+// Plays the part of the Android app: the page asks it to listen, and the test
+// decides what's heard.
+const fakePhone = () => {
+  const phone = (window.phone = { listening: [], busy: false, shape: null, shared: null });
+  phone.play = (volume, seconds, from = 'system') => {
+    let left = seconds / 0.04;
+    const timer = setInterval(() => {
+      const pcm = new Int16Array(640).map((_, i) => Math.sin(i / 6) * 32000 * volume);
+      window.falaPcm(from, btoa(String.fromCharCode(...new Uint8Array(pcm.buffer))));
+      if (--left <= 0) clearInterval(timer);
+    }, 40);
+  };
+  window.FalaNative = {
+    canHearApps: () => true,
+    blurs: () => false,
+    shape: (json) => (phone.shape = JSON.parse(json)),
+    where: () => 'left high',
+    playing: () => phone.busy,
+    listen: (from) => phone.listening.push(from),
+    hush: (from) => (phone.listening = phone.listening.filter((f) => f !== from)),
+    share: (name, data) => (phone.shared = { name, size: atob(data).length }),
+    openApp() {},
+    close() {},
+  };
+};
 
 const ready = (page) => page.waitForFunction(() => document.querySelector('.tool.main')?.disabled === false);
 
@@ -174,6 +206,37 @@ await runAll({
     await close();
   },
 
+  async 'a reply is translated while you speak, in your own voice'() {
+    const { page, seen, plan, close } = await open({ ownVoice: true });
+    plan.onEnd = (link) => link.say({ modelTurn: { parts: [{ inlineData: { data: tone(0.5).toString('base64') } }] }, turnComplete: true });
+    await page.getByRole('button', { name: 'Record a message' }).click();
+    await page.waitForFunction(() => document.querySelector('#rec-time').textContent !== '0:00');
+    const [link] = seen.live;
+    assert.equal(link.to, 'pt-BR', 'only the language being sent');
+    link.say({ inputTranscription: { text: 'I’ll be there at three.', languageCode: 'en' } });
+    link.say({ outputTranscription: { text: 'Chego aí às três.' }, modelTurn: { parts: [{ inlineData: { data: tone(1.5).toString('base64') } }] } });
+    await page.waitForTimeout(200);
+    const began = Date.now();
+    await page.getByRole('button', { name: 'Translate' }).click();
+    await page.getByText('Chego aí às três.').waitFor();
+    await ready(page);
+    assert.ok(Date.now() - began < 4000, `ready ${Date.now() - began} ms after stopping`);
+    assert.equal(seen.reads.length + seen.speaks.length, 0, 'nothing else had to be asked');
+    const length = await page.locator('.mine .clock').textContent();
+    assert.equal(length, '0:02', 'the last words are included');
+    await close();
+
+    // If the live voice says nothing, the recording still gets translated.
+    const again = await open({ ownVoice: true, reply: EN });
+    await again.page.getByRole('button', { name: 'Record a message' }).click();
+    await again.page.waitForTimeout(1500);
+    await again.page.getByRole('button', { name: 'Translate' }).click();
+    await again.page.getByText('Chego aí às três').waitFor();
+    await ready(again.page);
+    assert.equal(again.seen.reads[0].mimeType, 'audio/wav');
+    await again.close();
+  },
+
   async 'any language: detects it, follows it for replies, and swaps'() {
     const { page, seen, plan, shot, addNote, close } = await open({ reply: JA });
     const pill = page.locator('#open-languages');
@@ -207,7 +270,7 @@ await runAll({
 
   async 'live: interprets both ways without echoing itself'() {
     const { page, seen, shot, close } = await open();
-    await page.getByRole('button', { name: 'Go live' }).click();
+    await page.locator('#go-live').click();
     const mic = page.locator('#source[open]').getByRole('button', { name: /Microphone/ });
     if (await mic.waitFor({ timeout: 1500 }).then(() => true, () => false)) await mic.click();
     await page.getByText('Listening for English and Portuguese').waitFor();
@@ -279,7 +342,7 @@ await runAll({
         return out.stream;
       };
     });
-    await page.getByRole('button', { name: 'Go live' }).click();
+    await page.locator('#go-live').click();
     await page.getByRole('button', { name: /Browser tab and microphone/ }).click();
     await page.getByText('Listening for English and Portuguese').waitFor();
     const [en, pt] = ['en', 'pt-BR'].map((to) => seen.live.find((l) => l.to === to));
@@ -291,6 +354,7 @@ await runAll({
       const [a, b, c, d] = [en.chunks, en.silent, pt.chunks, pt.silent].map((v, i) => v - from[i]);
       return { en: a, enSilent: b, pt: c, ptSilent: d };
     };
+    for (let i = 0; i < 40 && (pt.chunks < 5 || en.chunks < 5); i++) await page.waitForTimeout(200);
     const quiet = await during(() => {});
     assert.ok(quiet.ptSilent < quiet.pt / 2, `nothing playing: your voice goes out (${JSON.stringify(quiet)})`);
     const loud = await during(() => page.evaluate(() => (window.volume.gain.value = 0.5)));
@@ -304,13 +368,102 @@ await runAll({
   async 'live: words said while connecting are not lost'() {
     const { page, seen, plan, close } = await open();
     plan.slowConnect = 1500;
-    await page.getByRole('button', { name: 'Go live' }).click();
+    await page.locator('#go-live').click();
     const mic = page.locator('#source[open]').getByRole('button', { name: /Microphone/ });
     if (await mic.waitFor({ timeout: 1500 }).then(() => true, () => false)) await mic.click();
     await page.getByText('Listening for English and Portuguese').waitFor();
     await page.waitForTimeout(150);
     assert.ok(seen.live[0].chunks > 15, `sent ${seen.live[0].chunks} slices straight after connecting`);
     await page.getByRole('button', { name: 'Stop' }).click();
+    await close();
+  },
+
+  async 'pill: waits for sound, then lets the translation flow'() {
+    const { page, seen, shot, errors, close } = await open({ path: 'pill.html', init: fakePhone, options: { viewport: { width: 390, height: 520 } } });
+    await page.evaluate(() => (document.body.style.margin = '20px')); // room for a picture
+    await page.getByRole('button', { name: 'Start' }).waitFor();
+    assert.equal(await page.getByLabel('Phone audio').isChecked(), true);
+    await page.waitForTimeout(400);
+    await shot('p1-options');
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.getByRole('button', { name: 'Stop' }).waitFor();
+    await page.evaluate(() => phone.play(0, 1.5));
+    await page.waitForTimeout(1600);
+    assert.equal(seen.live.length, 0, 'silence costs nothing');
+
+    await page.evaluate(() => phone.play(0.3, 2));
+    await page.waitForTimeout(700);
+    const [en] = seen.live;
+    assert.equal(seen.live.length, 1, 'one connection, into your language');
+    assert.equal(en.to, 'en');
+    assert.ok(en.silent >= 8 && en.silent <= 14, `includes the moment before the sound (${en.silent})`);
+    en.say({ inputTranscription: { text: 'E aí, mano! Sábado o churrasco', languageCode: 'pt-BR' }, outputTranscription: { text: 'Hey man! Saturday' } });
+    await page.getByText('Hey man! Saturday').waitFor();
+    const words = page.locator('#captions p').first();
+    en.say({ inputTranscription: { text: ' é lá em casa.', languageCode: 'pt-BR' }, outputTranscription: { text: ' the barbecue’s at my place, around three.' } });
+    await page.waitForFunction(() => document.querySelector('#captions p').innerText.endsWith('three.'));
+    assert.equal(await words.locator('i').count(), 2, 'new words are added, not redrawn');
+    await page.waitForTimeout(600);
+    await shot('p2-flowing');
+    const shape = await page.evaluate(() => phone.shape);
+    assert.ok(shape.panel[1] >= shape.pill[1] + shape.pill[3] && shape.h > 150, JSON.stringify(shape));
+
+    await page.evaluate(() => phone.play(0, 3));
+    await page.waitForTimeout(3100);
+    assert.equal(en.ended, 1, 'the last words are asked for once the note stops');
+    await page.evaluate(() => phone.play(0.3, 0.5));
+    await page.waitForTimeout(600);
+    assert.equal(seen.live.length, 1, 'the next note reuses the connection');
+
+    await page.getByLabel('Listen', { exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#panel').hidden);
+    const quiet = await page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--level'));
+    en.say({ modelTurn: { parts: [{ inlineData: { data: tone(1).toString('base64') } }] }, outputTranscription: { text: ' See you.' } });
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('#panel').isVisible(), false, 'spoken instead of written');
+    await page.getByRole('button', { name: 'Stop' }).click();
+    await page.getByRole('button', { name: 'Start' }).waitFor();
+    assert.deepEqual(await page.evaluate(() => phone.listening), []);
+    assert.ok(quiet !== null);
+    await page.getByRole('button', { name: 'Shrink the pill' }).click();
+    await page.waitForTimeout(300);
+    await shot('p3-orb');
+    assert.equal(await page.evaluate(() => phone.shape.w), 60);
+    assert.deepEqual(errors, []);
+    await close();
+  },
+
+  async 'pill: uses the microphone when an app hides its sound'() {
+    const { page, seen, close } = await open({ path: 'pill.html', init: fakePhone });
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.evaluate(() => {
+      phone.busy = true; // WhatsApp is playing, and all we get is silence
+      phone.play(0, 4);
+    });
+    await page.getByText('keeps its sound private').waitFor();
+    assert.deepEqual(await page.evaluate(() => phone.listening), ['system', 'mic']);
+    await page.evaluate(() => phone.play(0.2, 1, 'mic'));
+    await page.waitForTimeout(600);
+    assert.equal(seen.live.length, 1);
+    assert.ok(seen.live[0].chunks > 5);
+    await close();
+  },
+
+  async 'pill: records a reply and opens the share sheet'() {
+    const { page, seen, plan, shot, close } = await open({ path: 'pill.html', init: fakePhone, ownVoice: true, options: { viewport: { width: 390, height: 520 } } });
+    plan.onEnd = (link) => link.say({ modelTurn: { parts: [{ inlineData: { data: tone(0.4).toString('base64') } }] }, turnComplete: true });
+    await page.getByRole('button', { name: 'Record a reply' }).click();
+    await page.getByText('Speak English now').waitFor();
+    await page.evaluate(() => phone.play(0.3, 1.2, 'mic'));
+    await page.waitForTimeout(500);
+    seen.live[0].say({ outputTranscription: { text: 'Show, mano! Chego aí às três.' }, modelTurn: { parts: [{ inlineData: { data: tone(1).toString('base64') } }] } });
+    await page.getByText('Chego aí às três.').waitFor();
+    await page.waitForTimeout(400);
+    await shot('p4-reply');
+    await page.getByRole('button', { name: 'Send in Portuguese' }).click();
+    const shared = await (await page.waitForFunction(() => phone.shared)).jsonValue();
+    assert.match(shared.name, /^fala-.*\.mp3$/);
+    assert.ok(shared.size > 8000, `${shared.size}`);
     await close();
   },
 
@@ -342,8 +495,7 @@ await runAll({
     const { page, addNote, close } = await open();
     await addNote();
     await page.getByText('total nightmare').waitFor();
-    await page.waitForFunction(() => !document.querySelector('.wave input').disabled);
-    await page.waitForTimeout(300);
+    await page.waitForFunction(async () => (await (await import('./js/store.js')).loadNotes())[0]?.voice?.blob.size > 1000);
     await page.reload();
     await page.getByText('total nightmare').waitFor();
     assert.equal(await page.locator('.wave input').isDisabled(), false, 'the audio is kept too');

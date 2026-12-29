@@ -11,6 +11,7 @@ import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -102,7 +103,7 @@ class PillService : Service() {
         return Notification.Builder(this, "pill")
             .setSmallIcon(R.drawable.ic_pill)
             .setContentTitle("Fala is floating")
-            .setContentText("Tap the pill to translate what’s playing and what you say.")
+            .setContentText("Tap Start on the pill, then play a voice note.")
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Close pill", close).build())
@@ -117,10 +118,21 @@ class PillService : Service() {
         @JavascriptInterface
         fun blurs() = PillWindow.canBlur(this@PillService)
 
+        /** The page's size, and where its two pieces of glass are. */
         @JavascriptInterface
-        fun size(width: Int, height: Int) {
-            main.post { pill?.size(width, height) }
+        fun shape(json: String) {
+            main.post { pill?.shape(JSONObject(json)) }
         }
+
+        @JavascriptInterface
+        fun where() = pill?.where() ?: "right high"
+
+        /** Whether any app is playing something, even one that won't let itself be heard. */
+        @JavascriptInterface
+        fun playing() = getSystemService(AudioManager::class.java).isMusicActive
+
+        @JavascriptInterface
+        fun share(name: String, data: String) = shareVoice(name, data)
 
         @JavascriptInterface
         fun listen(from: String) {
@@ -146,7 +158,9 @@ class PillService : Service() {
         fun openApp() = browse(Intent(this@PillService, MainActivity::class.java))
 
         @JavascriptInterface
-        fun close() = stopSelf()
+        fun close() {
+            main.post { stopSelf() }
+        }
     }
 
     companion object {

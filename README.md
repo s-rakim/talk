@@ -2,17 +2,17 @@
 
 Voice notes from friends who speak another language, translated both ways. *Fala* is Portuguese for "talk".
 
-- **Add a note** in any language. The translation appears as it's written, then gets read out.
-- **Record a reply** in your own language and get an MP3 in theirs, ready to send on WhatsApp.
-- **Go live** to have a conversation interpreted in both directions, from the microphone or a browser tab.
+- **Float the pill** over WhatsApp, press Start and play a voice note. The translation flows out of the pill as it's spoken, or gets read to you.
+- **Reply** in your own language. Fala translates while you talk and gives you a voice note in theirs, in your own voice.
+- **Add a recording** if you already have one, and get the text, the original transcript and the slang explained.
 
 It covers 78 languages. Pick yours and your friend's from the bar at the top.
 
 ## Apps
 
-The [Releases page](https://github.com/s-rakim/talk/releases) has an APK for Android and an installer for Windows. Both add a **floating pill** that sits on top of WhatsApp, or anything else, and translates as people speak. Pick what it listens to: sound from other apps, the microphone, or both.
+The [Releases page](https://github.com/s-rakim/talk/releases) has an APK for Android and an installer for Windows. The pill comes with both.
 
-On Android some apps don't allow their sound to be captured, and phone calls never do. For those, switch the pill to the microphone and use the speaker.
+The pill can listen to sound from other apps, the microphone, or both. It only connects to Gemini while something is playing. Some Android apps don't let their sound be captured, and phone calls never do. When that happens the pill switches to the microphone, so keep the volume up.
 
 ## Running it
 
@@ -26,11 +26,13 @@ Any static host works, GitHub Pages included. Microphones need HTTPS, except on 
 
 The app asks for a [Gemini API key](https://aistudio.google.com/apikey) the first time. The key stays in the browser and goes only to Google. Free keys have daily limits, so Fala moves to another model when one runs out. On the free plan Google may use what you send to improve its products.
 
-## Getting notes out of WhatsApp
+## In a browser
 
-- **Android:** hold the note, tap Share and pick Fala. This works with the APK, or with the website once it's installed from the browser menu.
-- **iPhone:** forward the note, tap the share icon, save it to Files, then add it in Fala. iPhones don't let web apps join the share sheet.
-- **Computer:** download the note from WhatsApp Web and drop it on the page. Or go live and pick the WhatsApp tab.
+Web pages can't float over other apps or hear them, so the website works a little differently.
+
+- **Computer:** tap Go live and pick the WhatsApp Web tab to translate notes as they play.
+- **Android:** install the page from the browser menu, then hold a voice note, tap Share and pick Fala.
+- **iPhone:** forward the note, tap the share icon, save it to Files, then add it in Fala.
 
 ## Tests
 

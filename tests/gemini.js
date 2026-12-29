@@ -37,7 +37,7 @@ const settled = (page) => page.waitForFunction(() => {
 
 await runAll({
   async 'Portuguese note to English text and speech'() {
-    const { page, said, context } = await open();
+    const { page, said, context } = await open({ voiceIn: 'Orus' });
     const began = Date.now();
     await page.setInputFiles('#file', fixture('pt.ogg'));
     await page.getByText('Portuguese to English').waitFor();
@@ -55,14 +55,15 @@ await runAll({
     await page.waitForTimeout(6500);
     await page.getByRole('button', { name: 'Translate' }).click();
     await page.getByText('English to Portuguese').waitFor();
+    const stopped = Date.now();
     assert.equal(await settled(page), 'voice', said.join('\n'));
-    report(`Reply: “${await page.locator('.said').textContent()}”`);
+    report(`Reply: ready ${Date.now() - stopped} ms after stopping.  “${await page.locator('.said').textContent()}”`);
     await context.close();
   },
 
   async 'live conversation'() {
     const { page, said, context } = await open();
-    await page.getByRole('button', { name: 'Go live' }).click();
+    await page.locator('#go-live').click();
     const mic = page.locator('#source[open]').getByRole('button', { name: /Microphone/ });
     if (await mic.waitFor({ timeout: 2000 }).then(() => true, () => false)) await mic.click();
     await page.getByText('Listening for English and Portuguese').waitFor({ timeout: 20000 }).catch(() => assert.fail(said.join('\n') || 'never connected'));
@@ -77,7 +78,7 @@ await runAll({
   },
 
   async 'note retold in the speaker’s own voice'() {
-    const { page, said, context } = await open({ ownVoice: true });
+    const { page, said, context } = await open({ voiceIn: 'own' });
     await page.setInputFiles('#file', fixture('pt.ogg'));
     assert.equal(await settled(page), 'voice', said.join('\n'));
     assert.ok(!said.some((s) => s.includes('Own voice unavailable')), said.join('\n'));

@@ -44,19 +44,29 @@ export async function talk(pill) {
   await pill.waitForFunction(() => document.querySelector('#captions').innerText.includes('barbecue'));
 }
 
-export const pick = (pill, kind) => pill.evaluate((k) => {
-  const radio = document.querySelector(`[name=source][value=${k}]`);
-  radio.checked = true;
-  radio.dispatchEvent(new Event('change', { bubbles: true }));
-}, kind);
+const click = (pill, id) => pill.evaluate((i) => document.getElementById(i).click(), id);
 
-export const status = (pill) => pill.evaluate(() => document.querySelector('#status').textContent);
+export async function start(pill, kind) {
+  await pill.evaluate((k) => {
+    if (document.body.classList.contains('on')) document.querySelector('#go').click();
+    window.links.length = 0;
+    const radio = document.querySelector(`[name=source][value=${k}]`);
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change', { bubbles: true }));
+  }, kind);
+  await click(pill, 'go');
+}
+export const stop = (pill) => click(pill, 'go');
+
+export const status = (pill) => pill.evaluate(() => ({
+  on: document.body.classList.contains('on'),
+  view: document.querySelector('#panel').hidden ? null : document.querySelector('#panel').dataset.view,
+  says: document.querySelector('#message').textContent,
+}));
 
 export async function micWorks(pill) {
-  await pill.evaluate(() => (window.links.length = 0));
-  await pick(pill, 'mic');
-  if (!(await pill.evaluate(() => document.querySelector('.live')))) await pill.evaluate(() => document.querySelector('#go').click());
-  await pill.waitForFunction(() => window.links.length === 2 && window.links.every((l) => l.heard > 10));
+  await start(pill, 'mic');
+  await pill.waitForFunction(() => window.links.length === 2 && window.links.every((l) => l.heard > 25));
   const links = await heard(pill);
   assert.deepEqual(links.map((l) => l.to).sort(), ['en', 'pt-BR'], 'the microphone is translated both ways');
   return links;

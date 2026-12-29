@@ -51,9 +51,9 @@ function openPill() {
   if (pill) return pill.show();
   const { workArea } = screen.getPrimaryDisplay();
   pill = new BrowserWindow({
-    width: 172,
+    width: 340,
     height: 60,
-    x: workArea.x + workArea.width - 172 - 24,
+    x: workArea.x + workArea.width - 340 - 24,
     y: workArea.y + 24,
     frame: false,
     transparent: true,
@@ -86,20 +86,38 @@ on('look', (look) => {
   if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
 });
 on('copy', (text) => clipboard.writeText(String(text)));
-on('pill:size', (width, height) => {
+// Where the pill sits, so its panel opens towards the middle of the screen.
+const spot = (box) => {
+  const { workArea } = screen.getDisplayMatching(box);
+  return {
+    workArea,
+    right: box.x + box.width / 2 > workArea.x + workArea.width / 2,
+    low: box.y + box.height / 2 > workArea.y + workArea.height / 2,
+  };
+};
+let facing = '';
+ipcMain.on('pill:where', (e) => {
+  if (fromUs(e) && pill) {
+    const { right, low } = spot(pill.getBounds());
+    facing = `${right ? 'right' : 'left'} ${low ? 'low' : 'high'}`;
+  }
+  e.returnValue = facing;
+});
+on('pill:shape', (raw) => {
+  const { w: width, h: height } = JSON.parse(raw);
   if (!pill || !(width > 0 && height > 0)) return;
-  // Grows from whichever side of the screen it sits on, and never off the edge.
   const now = pill.getBounds();
-  const { workArea } = screen.getDisplayMatching(now);
-  const onRight = now.x + now.width / 2 > workArea.x + workArea.width / 2;
+  const { workArea } = spot(now);
   const w = Math.min(Math.round(width), 600);
   const h = Math.min(Math.round(height), workArea.height);
   const clamp = (v, low, high) => Math.max(low, Math.min(v, high));
+  const x = facing.includes('right') ? now.x + now.width - w : now.x;
+  const y = facing.includes('low') ? now.y + now.height - h : now.y;
   pill.setBounds({
     width: w,
     height: h,
-    x: clamp(onRight ? now.x + now.width - w : now.x, workArea.x, workArea.x + workArea.width - w),
-    y: clamp(now.y, workArea.y, workArea.y + workArea.height - h),
+    x: clamp(x, workArea.x, workArea.x + workArea.width - w),
+    y: clamp(y, workArea.y, workArea.y + workArea.height - h),
   });
 });
 ipcMain.handle('save', async (e, name, data) => {

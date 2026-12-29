@@ -15,9 +15,9 @@ const MOST_QUEUED = 250; // 10 seconds
 
 // One translation session, always into a single target language. Sound sent
 // while it's still connecting is held and goes out the moment it's ready.
-class Link {
-  constructor({ key, target, onInput, onOutput, onAudio, onDrop }) {
-    Object.assign(this, { key, target, onInput, onOutput, onAudio, onDrop });
+export class Link {
+  constructor({ key, target, onInput, onOutput, onAudio, onTurnEnd, onDrop }) {
+    Object.assign(this, { key, target, onInput, onOutput, onAudio, onTurnEnd, onDrop });
     this.read = pcmReader();
     this.held = [];
   }
@@ -54,6 +54,7 @@ class Link {
           const samples = this.read(base64ToBytes(part.inlineData.data));
           if (samples.length) this.onAudio?.(samples);
         }
+        if (c?.turnComplete) this.onTurnEnd?.();
       };
       ws.onclose = ({ code, reason }) => {
         clearTimeout(late);
@@ -125,7 +126,29 @@ export function closeSources(sources) {
   }
 }
 
-const loudness = (slice) => {
+// Calls back with 40 ms slices of 16 kHz sound. Resolves to a function that
+// stops listening.
+export async function listenTo(source, onSlice, onGone) {
+  if (source.listen) {
+    source.listen(onSlice);
+    return () => source.stop();
+  }
+  const ctx = audioContext();
+  await ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url));
+  const node = new AudioWorkletNode(ctx, 'mic', { numberOfOutputs: 0 });
+  node.port.onmessage = ({ data }) => onSlice(data);
+  const [track] = source.getAudioTracks();
+  const src = ctx.createMediaStreamSource(new MediaStream([track]));
+  src.connect(node);
+  track.onended = () => onGone?.();
+  return () => {
+    node.port.onmessage = null;
+    src.disconnect();
+    source.getTracks().forEach((t) => t.stop());
+  };
+}
+
+export const loudness = (slice) => {
   let sum = 0;
   for (const s of slice) sum += s * s;
   return Math.sqrt(sum / slice.length) / 0x8000;
@@ -151,37 +174,28 @@ export class Interpreter {
   // is up, so the first words aren't lost.
   async start(sources) {
     this.sources = sources;
-    const ctx = audioContext();
     for (const to of this.sides) this.voices[to] = new StreamPlayer({ eager: true });
+    this.timer = setInterval(() => this.log.settle(performance.now()), 400);
+    const listening = Object.entries(sources).map(([from, source]) =>
+      listenTo(source, (slice) => this.feed(slice, from), () => this.stop()));
     try {
-      await Promise.all([this.hear(ctx), ...this.sides.map((to) => this.connect(to))]);
+      await Promise.all([...listening, ...this.sides.map((to) => this.connect(to))]);
     } catch (err) {
       this.stop();
       throw err;
+    } finally {
+      this.unlisten = (await Promise.allSettled(listening)).map((r) => r.value);
+      if (this.stopped) this.unlisten.forEach((off) => off?.());
     }
   }
 
-  async hear(ctx) {
-    this.timer = setInterval(() => this.log.settle(performance.now()), 400);
-    const list = Object.entries(this.sources);
-    if (list.some(([, s]) => !s.listen)) {
-      await ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url));
-      if (this.stopped) return;
-    }
-    this.nodes = [];
-    for (const [from, source] of list) {
-      const hear = (slice) => this.feed(slice, from);
-      if (source.listen) {
-        source.listen(hear);
-        continue;
-      }
-      const node = new AudioWorkletNode(ctx, 'mic', { numberOfOutputs: 0 });
-      node.port.onmessage = ({ data }) => hear(data);
-      const src = ctx.createMediaStreamSource(new MediaStream(source.getAudioTracks()));
-      src.connect(node);
-      this.nodes.push(src, node);
-      source.getAudioTracks()[0].onended = () => this.stop();
-    }
+  // Tells Gemini the speaker has finished, so the last words come out now.
+  flush() {
+    Object.values(this.links).forEach((l) => l.finish());
+  }
+
+  get speaking() {
+    return Object.values(this.voices).some((v) => v.playing);
   }
 
   async connect(to) {
@@ -263,7 +277,7 @@ export class Interpreter {
     if (this.stopped) return;
     this.stopped = true;
     clearInterval(this.timer);
-    this.nodes?.forEach((n) => n.disconnect());
+    this.unlisten?.forEach((off) => off?.());
     closeSources(this.sources ?? {});
     this.onLevel(0);
     Object.values(this.links).forEach((l) => l.close());

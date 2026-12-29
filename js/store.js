@@ -52,14 +52,14 @@ const DEFAULTS = {
   key: '',
   mine: spoken,
   theirs: same(spoken, 'pt') ? 'en' : 'pt-BR',
-  voiceIn: 'Orus',
-  voiceOut: 'Puck',
+  voiceIn: 'own',
+  voiceOut: 'own',
   autoplay: true,
-  ownVoice: true,
   aloud: true,
   look: 'auto',
   waves: 'green',
   source: 'system',
+  pillMode: 'read',
 };
 
 export const settings = new Proxy({}, {
