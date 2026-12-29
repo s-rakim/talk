@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.util.Base64
+import android.util.Log
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -15,9 +17,12 @@ import java.io.File
 
 private const val HOST = "appassets.androidplatform.net"
 
-/** Loads a page packed inside the app. Links that lead anywhere else open in the browser. */
+/**
+ * Loads a page packed inside the app. Links that lead anywhere else open in the browser.
+ * [onLost] runs if Android kills the page to free memory. Unhandled, that would take the app with it.
+ */
 @SuppressLint("SetJavaScriptEnabled")
-fun WebView.showPacked(page: String) {
+fun WebView.showPacked(page: String, onLost: () -> Unit) {
     val assets = WebViewAssetLoader.Builder()
         .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(context))
         .build()
@@ -32,6 +37,12 @@ fun WebView.showPacked(page: String) {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (request.url.host == HOST) return false
             view.context.browse(Intent(Intent.ACTION_VIEW, request.url))
+            return true
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            Log.w(PillService.TAG, "Lost $page, crashed: ${detail.didCrash()}")
+            onLost()
             return true
         }
     }

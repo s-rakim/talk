@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
                 if (it != "true") moveTaskToBack(true)
             }
         }
-        web.showPacked("index.html")
+        web.showPacked("index.html") { recreate() }
         receive(intent)
     }
 
@@ -107,6 +107,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         receive(intent)
+    }
+
+    // Nothing to draw while the pill is out and the app is behind something else.
+    override fun onStop() {
+        web.onPause()
+        super.onStop()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        web.onResume()
     }
 
     override fun onDestroy() {

@@ -31,7 +31,7 @@ import kotlin.math.roundToInt
  * window as one rounded box, so each piece of glass has its own empty window for
  * the frost, and the page sits on top of both.
  */
-class PillWindow(private val context: Context, bridge: PillService.Bridge) {
+class PillWindow(private val context: Context, bridge: PillService.Bridge, onLost: () -> Unit) {
     private val density = context.resources.displayMetrics.density
     private val margin = dp(12)
     private val pillFrost = Frost(context, dp(30))
@@ -66,7 +66,7 @@ class PillWindow(private val context: Context, bridge: PillService.Bridge) {
         }
         dialog.setContentView(Draggable(context).apply { addView(web) })
         dialog.show()
-        web.showPacked("pill.html")
+        web.showPacked("pill.html", onLost)
     }
 
     fun run(js: String) = web.evaluateJavascript(js, null)

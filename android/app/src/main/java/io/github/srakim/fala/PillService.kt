@@ -60,9 +60,18 @@ class PillService : Service() {
 
         if (consent != null) hearApps(consent)
         val open = pill
-        if (open == null) pill = PillWindow(this, Bridge())
+        if (open == null) floatPill()
         else if (consent != null) open.run("falaHearsApps()")
         return START_NOT_STICKY
+    }
+
+    private fun floatPill() {
+        pill = PillWindow(this, Bridge()) {
+            system.close()
+            mic.close()
+            pill?.close()
+            floatPill()
+        }
     }
 
     private fun hearApps(consent: Intent) {
