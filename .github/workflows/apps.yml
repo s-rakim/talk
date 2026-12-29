@@ -1,0 +1,82 @@
+name: Apps
+
+on:
+  push:
+    branches: ['**']
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  PLAYWRIGHT: playwright@1.63.0
+
+jobs:
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      FALA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.14.3 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Use the permanent signing key, if there is one
+        if: env.KEYSTORE != ''
+        run: |
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/fala.jks"
+          echo "FALA_KEYSTORE=$RUNNER_TEMP/fala.jks" >> "$GITHUB_ENV"
+      - run: gradle -p android assembleDebug assembleRelease lintDebug
+      - run: |
+          mkdir out
+          cp android/app/build/outputs/apk/release/app-release.apk out/Fala-1.0.0.apk
+          npm install --no-save $PLAYWRIGHT
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          FALA_APK: android/app/build/outputs/apk/debug/app-debug.apk
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: timeout 420 node tests/android.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots Android, path: tests/shots, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: app-android, path: out }
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run dist
+        working-directory: desktop
+      - run: npm install --no-save $PLAYWRIGHT
+      - run: node tests/desktop.js
+        env:
+          FALA_EXE: desktop/dist/win-unpacked/Fala.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots Windows, path: tests/shots, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: app-windows, path: desktop/dist/*.exe }

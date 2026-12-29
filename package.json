@@ -6,6 +6,8 @@
     "start": "python3 -m http.server 4173",
     "test": "node --test tests/unit.test.js",
     "test:browser": "node tests/browser.js",
-    "test:gemini": "node tests/gemini.js"
+    "test:gemini": "node tests/gemini.js",
+    "test:desktop": "node tests/desktop.js",
+    "test:android": "node tests/android.js"
   }
 }

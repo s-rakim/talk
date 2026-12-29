@@ -106,10 +106,13 @@ export function meter(ctx, node, onLevel) {
 
 // Plays PCM as it arrives and keeps a copy so it can be replayed and shared.
 export class StreamPlayer {
-  constructor({ rate = 24000, sound = true, onLevel, onEnd } = {}) {
+  // `eager` starts sooner and speeds up slightly when it falls behind, for live
+  // speech where being late is worse than being a touch quick.
+  constructor({ rate = 24000, sound = true, eager = false, onLevel, onEnd } = {}) {
     this.ctx = audioContext();
     this.rate = rate;
     this.sound = sound;
+    this.eager = eager;
     this.onEnd = onEnd;
     this.chunks = [];
     this.out = this.ctx.createGain();
@@ -127,9 +130,12 @@ export class StreamPlayer {
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(this.out);
-    this.next = Math.max(this.next, this.ctx.currentTime + 0.12);
+    const now = this.ctx.currentTime;
+    const pace = this.eager && this.next - now > 1.2 ? 1.07 : 1;
+    src.playbackRate.value = pace;
+    this.next = Math.max(this.next, now + (this.eager ? 0.06 : 0.12));
     src.start(this.next);
-    this.next += buffer.duration;
+    this.next += buffer.duration / pace;
     this.live.add(src);
     src.onended = () => {
       this.live.delete(src);

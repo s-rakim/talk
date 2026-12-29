@@ -1,0 +1,30 @@
+name: Release
+
+# Push a tag like v1.0.0 and the APK and EXE land on the Releases page, but only
+# if both pass their tests.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  apps:
+    uses: ./.github/workflows/apps.yml
+    secrets: inherit
+
+  publish:
+    needs: apps
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: app-*, merge-multiple: true, path: out }
+      - run: |
+          (cd out && sha256sum * | tee SHA256.txt)
+          gh release create "$GITHUB_REF_NAME" out/* --title "Fala ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

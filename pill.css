@@ -1,0 +1,61 @@
+@font-face { font-family: Gabarito; src: url(fonts/gabarito.woff2) format('woff2'); font-weight: 400 900; }
+@font-face { font-family: Gabarito; src: url(fonts/gabarito-ext.woff2) format('woff2'); font-weight: 400 900; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20AB; }
+
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#10201f, #eef4f1);
+  --ink-2: light-dark(#334544, #bccdca);
+  --tint: light-dark(rgb(244 248 246 / .66), rgb(13 32 36 / .62));
+  --rim: light-dark(rgb(255 255 255 / .95), rgb(255 255 255 / .34));
+  --low: light-dark(rgb(12 90 96 / .22), rgb(120 210 205 / .16));
+  --well: light-dark(rgb(16 32 31 / .08), rgb(238 244 241 / .12));
+}
+/* Phones that can't blur behind a window get a more solid pill. */
+.solid { --tint: light-dark(rgb(244 248 246 / .95), rgb(13 32 36 / .94)); }
+
+* { box-sizing: border-box; margin: 0; }
+html, body { background: transparent; overflow: hidden; }
+body { font: 500 16px/1.4 Gabarito, system-ui, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; }
+button { border: 0; padding: 0; background: none; color: inherit; font: inherit; -webkit-tap-highlight-color: transparent; transition: scale .15s cubic-bezier(.23, 1, .32, 1); }
+button:active { scale: .96; }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
+[hidden] { display: none !important; }
+
+/* A lit top edge, a cool bounce along the bottom: the same glass as the app. */
+#pill {
+  border-radius: 30px;
+  background: linear-gradient(rgb(255 255 255 / .16), rgb(255 255 255 / 0) 40%), var(--tint);
+  box-shadow: inset 0 1.5px 1px var(--rim), inset 0 0 0 1px light-dark(rgb(255 255 255 / .5), rgb(255 255 255 / .13)), inset 0 -10px 14px -10px var(--low), inset 7px 0 10px -9px var(--low), inset -7px 0 10px -9px var(--low);
+  padding: 6px;
+}
+#pill[data-size=small] { width: 172px; }
+#pill[data-size=large] { width: 340px; }
+.top { height: 48px; display: flex; align-items: center; gap: 2px; }
+#go { width: 48px; height: 48px; flex: none; border-radius: 50%; display: grid; place-items: center; background: #ffc02e; color: #2a1c00; box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .55), inset 0 -3px 5px rgb(160 90 0 / .26); }
+#go .bars { transform-origin: center; scale: 1 calc(.72 + var(--level, 0) * .5); }
+#go .stop { fill: currentColor; display: none; }
+.live #go { background: #c2371f; color: #fff; box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .3); outline: calc(var(--level, 0) * 5px) solid rgb(194 55 31 / .3); }
+.live #go .bars { display: none; }
+.live #go .stop { display: block; }
+#status { flex: 1; min-width: 0; padding-inline: 10px 4px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini { width: 42px; height: 48px; flex: none; border-radius: 21px; display: grid; place-items: center; }
+.mini svg { width: 20px; height: 20px; }
+[data-size=small] .wide { display: none; }
+[data-aloud=true] .off, [data-aloud=false] .on { display: none; }
+#source { border: 0; padding: 3px; margin: 6px 4px 4px; display: flex; border-radius: 20px; background: var(--well); }
+#source legend { position: absolute; clip-path: inset(50%); }
+#source label { position: relative; flex: 1 1 auto; }
+#source input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+#source span { display: grid; place-items: center; min-height: 38px; padding: 0 8px; border-radius: 17px; font-size: 14px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+#source :checked + span { background: light-dark(#fff, #2b4a4e); color: var(--ink); box-shadow: 0 1px 3px rgb(4 30 33 / .22); }
+#source :focus-visible + span { outline: 3px solid light-dark(#0b4a50, #ffd36b); }
+[data-size=small] #source { display: none; }
+#captions { max-height: 216px; overflow-y: auto; overscroll-behavior: contain; padding: 6px 12px 10px; display: grid; gap: 12px; user-select: text; }
+#captions p { font-size: 18px; line-height: 1.36; overflow-wrap: anywhere; }
+#captions .heard { font-size: 14px; font-weight: 400; color: var(--ink-2); margin-top: 2px; }
+#hint { display: block; width: calc(100% - 12px); margin: 4px 6px 6px; min-height: 44px; padding: 8px 14px; border-radius: 22px; background: var(--well); font-size: 15px; font-weight: 600; line-height: 1.3; }
+@media (prefers-reduced-motion: reduce) { #go .bars { scale: 1 1; } button:active { scale: 1; } }
+
+/* On Windows the page itself is the drag handle. */
+.desktop #status { -webkit-app-region: drag; height: 48px; line-height: 48px; }
+.desktop #captions { max-height: 320px; }

@@ -1,4 +1,4 @@
-// Resamples whatever rate the device runs at to 16 kHz and posts 100 ms slices.
+// Resamples whatever rate the device runs at to 16 kHz and posts 40 ms slices.
 class Mic extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -6,7 +6,7 @@ class Mic extends AudioWorkletProcessor {
     this.sum = 0;
     this.count = 0;
     this.at = 0;
-    this.slice = new Int16Array(1600);
+    this.slice = new Int16Array(640);
     this.fill = 0;
   }
 

@@ -8,6 +8,12 @@ Voice notes from friends who speak another language, translated both ways. *Fala
 
 It covers 78 languages. Pick yours and your friend's from the bar at the top.
 
+## Apps
+
+The [Releases page](https://github.com/s-rakim/talk/releases) has an APK for Android and an installer for Windows. Both add a **floating pill** that sits on top of WhatsApp, or anything else, and translates as people speak. Pick what it listens to: sound from other apps, the microphone, or both.
+
+On Android some apps don't allow their sound to be captured, and phone calls never do. For those, switch the pill to the microphone and use the speaker.
+
 ## Running it
 
 There is nothing to build. Serve the folder and open it:
@@ -22,7 +28,7 @@ The app asks for a [Gemini API key](https://aistudio.google.com/apikey) the firs
 
 ## Getting notes out of WhatsApp
 
-- **Android:** install Fala from the browser menu. After that, it shows up when you share a voice note.
+- **Android:** hold the note, tap Share and pick Fala. This works with the APK, or with the website once it's installed from the browser menu.
 - **iPhone:** forward the note, tap the share icon, save it to Files, then add it in Fala. iPhones don't let web apps join the share sheet.
 - **Computer:** download the note from WhatsApp Web and drop it on the page. Or go live and pick the WhatsApp tab.
 
@@ -36,7 +42,7 @@ npm test
 npm install --no-save playwright && npm run test:browser
 ```
 
-GitHub Actions runs these in Safari's engine, Chrome and Firefox. Add a `GEMINI_API_KEY` repository secret and it also checks the real service.
+GitHub Actions runs these in Safari's engine, Chrome and Firefox, tries the APK on an emulator and drives the Windows app. Pushing a tag like `v1.0.0` publishes both apps to Releases. Add a `GEMINI_API_KEY` repository secret and it also checks the real service.
 
 ## Credits
 

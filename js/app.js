@@ -2,7 +2,9 @@ import { audioType, canPlayNow, decode, forUpload, packVoice, Recorder, StreamPl
 import { checkKey, FalaError, speak, SPEECH_RATE, translateNote } from './gemini.js';
 import { Glass } from './glass.js';
 import { joinSentences, LANGUAGES, matchLanguage, same, shortName } from './languages.js';
-import { Interpreter, openSource, retell } from './live.js';
+import { closeSources, Interpreter, openSources, retell } from './live.js';
+import { native } from './native.js';
+import { base64ToBytes, bytesToBase64 } from './pcm.js';
 import { clearNotes, deleteNote, loadNotes, saveNote, settings } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,11 +17,12 @@ const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><u
 
 let glass = null;
 try {
-  glass = new Glass($('promenade'));
+  glass = new Glass($('promenade'), settings.waves);
 } catch (err) {
   console.warn(err);
   document.documentElement.classList.add('no-webgl');
 }
+document.documentElement.dataset.waves = settings.waves;
 const setLevel = (v) => {
   glass?.setLevel(v);
   document.body.style.setProperty('--level', v.toFixed(3));
@@ -317,12 +320,18 @@ async function copy(note) {
   const text = note.kind === 'live'
     ? note.pairs.map((p) => `${p.o}\n${p.t}`).join('\n\n')
     : said(note);
-  await navigator.clipboard.writeText(text);
+  if (native) native.copy(text);
+  else await navigator.clipboard.writeText(text);
   toast('Text copied');
 }
 
 async function sendVoice(note) {
   const name = `fala-${new Date(note.at).toISOString().slice(0, 16).replace(/[T:]/g, '-')}.mp3`;
+  if (native) {
+    await native.share(name, bytesToBase64(new Uint8Array(await note.voice.blob.arrayBuffer())));
+    if (native.desktop) toast('Saved to Downloads. Drag it into the chat.');
+    return;
+  }
   const file = new File([note.voice.blob], name, { type: 'audio/mpeg' });
   if (navigator.canShare?.({ files: [file] })) {
     try {
@@ -479,7 +488,7 @@ function clean({ id, at, kind, mine, lang, to, pairs, slang, done, original, voi
 let queue = Promise.resolve();
 const waiting = [];
 
-function addFiles(files) {
+function addFiles(files, recorded = false) {
   const good = files.filter((f) => audioType(f));
   if (good.length < files.length) toast('Fala only reads audio. Pick a voice note, like an .opus, .m4a or .mp3 file.');
   if (!good.length) return;
@@ -492,7 +501,7 @@ function addFiles(files) {
     const note = {
       id: crypto.randomUUID(), at: Date.now(), kind: 'note', lang: null, pairs: [], slang: [],
       original: { blob: new Blob([file], { type: file.type || audioType(file) }), type: audioType(file) },
-      step: 'Listening to the note…',
+      step: 'Listening to the note…', recorded,
     };
     show(note);
     toBottom();
@@ -513,9 +522,16 @@ async function work(note) {
     if (decoded) Object.assign(original, { duration: decoded.duration, peaks: decoded.peaks });
     const { bytes, mime } = await forUpload(original.blob, original.type, decoded);
 
+    // A note from someone else starts talking right away, while its text is
+    // still being written.
+    if (decoded && !note.recorded && settings.autoplay && settings.ownVoice && canPlayNow() && !player.playing) {
+      note.early = tellNow(note, decoded, mine);
+    }
+
     const result = await translateNote({
       key: settings.key, bytes, mime, mine, theirs, signal: note.abort.signal,
       onUpdate: (partial) => {
+        if (partial.lang && same(partial.lang, mine)) dropEarly(note);
         if (!partial.lang || !partial.pairs.some((p) => p.t)) return;
         Object.assign(note, { ...direct(partial.lang), pairs: partial.pairs, step: '' });
         repaint(note);
@@ -528,10 +544,11 @@ async function work(note) {
     if (!note.mine) answerIn(note.lang);
 
     // Notes you receive are read out. Replies are only prepared, ready to send.
-    if (note.mine || settings.autoplay) {
-      await voiceFor(note, !note.mine && canPlayNow(), decoded);
-    }
+    // Not awaited, so the next note in line gets its text without waiting.
+    if (note.mine) voiceFor(note);
+    else if (note.early || (settings.autoplay && canPlayNow() && !player.playing)) voiceFor(note, canPlayNow(), decoded);
   } catch (err) {
+    dropEarly(note);
     if (err.name === 'AbortError') return;
     if (!(err instanceof FalaError)) console.error(err);
     Object.assign(note, { step: '', error: err instanceof FalaError ? err.message : 'Fala couldn’t read this recording. Try sending it again.' });
@@ -541,33 +558,66 @@ async function work(note) {
   }
 }
 
+const toPcm = (samples) => Int16Array.from(samples, (s) => Math.max(-1, Math.min(1, s)) * 0x7fff);
+
+function newStream(view, aloud) {
+  const stream = new StreamPlayer({ rate: SPEECH_RATE, sound: aloud, onLevel: setLevel, onEnd: () => player.release(stream) });
+  if (aloud) player.follow(view, stream);
+  return stream;
+}
+
+function tellNow(note, decoded, target) {
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, note.abort.signal]);
+  const stream = newStream(views.get(note.id), true);
+  const told = retell({ key: settings.key, samples: toPcm(decoded.samples), target, signal, onChunk: (c) => stream.push(c) })
+    .then(() => true, (err) => {
+      if (!signal.aborted) console.warn('Own voice unavailable', err);
+      return false;
+    });
+  return { stream, stop, told };
+}
+
+function dropEarly(note) {
+  const { early } = note;
+  if (!early) return;
+  note.early = null;
+  early.stop.abort();
+  early.stream.mute();
+  player.release(early.stream);
+}
+
 async function voiceFor(note, aloud = false, decoded = null) {
   if (note.voice || note.streaming) return;
   const view = views.get(note.id);
   const lang = note.to;
   const text = said(note);
   const signal = note.abort?.signal;
+  const { early } = note;
+  note.early = null;
   Object.assign(note, { streaming: true, error: '', step: aloud ? '' : 'Making the voice note…' });
-
-  const stream = new StreamPlayer({ rate: SPEECH_RATE, sound: aloud, onLevel: setLevel, onEnd: () => player.release(stream) });
-  if (aloud) player.follow(view, stream);
+  let stream = early?.stream ?? newStream(view, aloud);
   repaint(note);
   const onChunk = (samples) => stream.push(samples);
 
   try {
-    let told = false;
-    if (settings.ownVoice && !note.mine) {
-      try {
-        const samples = (decoded ?? await decode(note.original.blob)).samples;
-        const pcm = Int16Array.from(samples, (s) => Math.max(-1, Math.min(1, s)) * 0x7fff);
-        await retell({ key: settings.key, samples: pcm, target: lang, onChunk, signal });
-        told = true;
-      } catch (err) {
+    let told = await early?.told;
+    if (!early && settings.ownVoice && !note.mine) {
+      const { samples } = decoded ?? await decode(note.original.blob);
+      told = await retell({ key: settings.key, samples: toPcm(samples), target: lang, onChunk, signal }).then(() => true, (err) => {
         console.warn('Own voice unavailable', err);
-        if (stream.chunks.length) throw err;
-      }
+        return false;
+      });
     }
-    if (!told) await speak({ key: settings.key, text, lang, voice: note.mine ? settings.voiceOut : settings.voiceIn, onChunk, signal });
+    signal?.throwIfAborted();
+    if (!told) {
+      if (stream.chunks.length) {
+        stream.mute();
+        player.release(stream);
+        stream = newStream(view, aloud);
+      }
+      await speak({ key: settings.key, text, lang, voice: note.mine ? settings.voiceOut : settings.voiceIn, onChunk, signal });
+    }
     stream.end();
     note.voice = await packVoice(stream.samples(), SPEECH_RATE);
   } catch (err) {
@@ -631,27 +681,27 @@ async function endRecording(keep) {
   const blob = await recorder.stop();
   if (!keep) return;
   if (seconds < 0.6) return toast('That was too short to translate. Try a longer message.');
-  addFiles([new File([blob], '', { type: blob.type })]);
+  addFiles([new File([blob], '', { type: blob.type })], true);
 }
 
 /* Live */
 
 let live = null;
 let lock = null;
-const canCaptureTab = !!navigator.mediaDevices?.getDisplayMedia && matchMedia('(pointer: fine)').matches;
+const canCaptureTab = !native && !!navigator.mediaDevices?.getDisplayMedia && matchMedia('(pointer: fine)').matches;
 
 function askLive() {
   if (!settings.key) return openSettings('Add your key first, then go live.');
-  if (canCaptureTab) return $('source').showModal();
+  if (canCaptureTab || native) return $('source').showModal();
   startLive('mic');
 }
 
 async function startLive(kind) {
   player.stop();
   await unlock();
-  let stream;
+  let sources;
   try {
-    stream = await openSource(kind);
+    sources = await openSources(kind);
   } catch (err) {
     if (kind === 'mic') micTrouble(err);
     else if (err.name !== 'NotAllowedError') toast(err.message);
@@ -711,11 +761,11 @@ async function startLive(kind) {
   }));
   lock = await navigator.wakeLock?.request('screen').catch(() => null);
   try {
-    await session.start(stream);
+    await session.start(sources);
     if (live === session) $('live-status').textContent = `Listening for ${shortName(settings.mine)} and ${shortName(settings.theirs)}.`;
   } catch (err) {
     console.warn('Live', err.name, err.message);
-    stream.getTracks().forEach((t) => t.stop());
+    closeSources(sources);
     toast(err.message);
   }
 }
@@ -765,6 +815,7 @@ function openSettings(why = '', error = '') {
   $('key-error').textContent = error;
   for (const id of ['voiceIn', 'voiceOut']) $(id).value = settings[id];
   for (const id of ['autoplay', 'ownVoice']) $(id).checked = settings[id];
+  document.querySelector(`[name=waves][value=${settings.waves}]`).checked = true;
   if (!$('settings').open) $('settings').showModal();
   if (why) toast(why);
   if (!settings.key || error) $('key').focus();
@@ -806,6 +857,10 @@ function paintEmpty() {
   const android = /Android/.test(navigator.userAgent);
   $('empty-how').textContent = ios
     ? 'In WhatsApp, hold the voice note, tap Forward, then the share icon, and save it to Files. Then add it here.'
+    : native?.desktop
+      ? 'Drop a voice note on this window. Or tap Go live and float the pill over WhatsApp to translate both sides as they play.'
+    : native
+      ? 'In WhatsApp, hold a voice note, tap Share and pick Fala. Or tap Go live and float the pill over WhatsApp to translate while it plays.'
     : android
       ? 'Install Fala from your browser menu. Then in WhatsApp, hold a voice note, tap Share and pick Fala.'
       : `Download the voice note from WhatsApp Web and drop it on this page. To reply, record in ${shortName(settings.mine)} and send the ${shortName(settings.theirs)} version back.`;
@@ -837,6 +892,13 @@ $('live-aloud').onclick = () => {
   live?.setAloud(settings.aloud);
   paintAloud();
 };
+// Colours change as you tap them, no need to save.
+for (const radio of document.querySelectorAll('[name=waves]')) {
+  radio.onchange = () => {
+    settings.waves = document.documentElement.dataset.waves = radio.value;
+    glass?.setColour(radio.value);
+  };
+}
 $('open-settings').onclick = () => openSettings();
 $('settings-form').onsubmit = saveSettings;
 for (const id of ['voiceIn', 'voiceOut']) $(id).append(...VOICES.map((v) => new Option(v, v)));
@@ -855,9 +917,12 @@ for (const d of document.querySelectorAll('dialog')) {
 for (const b of document.querySelectorAll('[data-source]')) {
   b.onclick = () => {
     $('source').close();
-    startLive(b.dataset.source);
+    if (b.dataset.source === 'apps') native.floatPill();
+    else startLive(b.dataset.source);
   };
 }
+document.querySelector('[data-source=both]').hidden = !canCaptureTab;
+document.querySelector('[data-source=apps]').hidden = !native;
 $('clear').onclick = () => $('confirm-clear').showModal();
 $('clear-yes').onclick = async () => {
   player.stop();
@@ -907,5 +972,9 @@ for (const note of await loadNotes().catch(() => [])) show({ ...note, error: not
 refreshEmpty();
 toBottom();
 document.fonts.ready.then(() => glass?.wake());
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((err) => console.warn(err));
+if (native) {
+  window.falaShared = (name, type, data) => addFiles([new File([base64ToBytes(data)], name, { type })]);
+  window.falaToast = toast;
+  native.ready();
+} else if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((err) => console.warn(err));
 takeShared();

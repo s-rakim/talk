@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fala pill</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="pill.css">
+</head>
+<body>
+  <main id="pill" data-size="small">
+    <div class="top">
+      <button id="go" aria-label="Start translating">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/><rect class="stop" x="7" y="7" width="10" height="10" rx="2.5"/></svg>
+      </button>
+      <p id="status" role="status">Translate</p>
+      <button class="mini wide" id="aloud"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.500L11 19V5Z"/><path class="on" d="M15.500 8.500a5 5 0 0 1 0 7M18.500 5.500a9 9 0 0 1 0 13"/><path class="off" d="m22 9-6 6M16 9l6 6"/></svg></button>
+      <button class="mini" id="less"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <fieldset id="source">
+      <legend>Listen to</legend>
+      <label><input type="radio" name="source" value="system"><span id="system-name">Phone audio</span></label>
+      <label><input type="radio" name="source" value="mic"><span>Microphone</span></label>
+      <label><input type="radio" name="source" value="both"><span>Both</span></label>
+    </fieldset>
+    <div id="captions" aria-live="polite" hidden></div>
+    <button id="hint" hidden></button>
+  </main>
+  <script type="module" src="js/pill.js"></script>
+</body>
+</html>

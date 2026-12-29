@@ -55,8 +55,10 @@ const DEFAULTS = {
   voiceIn: 'Orus',
   voiceOut: 'Puck',
   autoplay: true,
-  ownVoice: false,
+  ownVoice: true,
   aloud: true,
+  waves: 'mixed',
+  source: 'system',
 };
 
 export const settings = new Proxy({}, {

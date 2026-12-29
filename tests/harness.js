@@ -45,7 +45,7 @@ export function launch() {
 
 export async function newPage(browser, options = {}) {
   const context = await browser.newContext({
-    viewport: { width: 390, height: 844 }, deviceScaleFactor: process.platform === 'win32' ? 1 : 2, locale: 'en-US', serviceWorkers: 'block',
+    viewport: { width: 390, height: 844 }, deviceScaleFactor: process.env.CI && engine === 'chromium' ? 1 : 2, locale: 'en-US', serviceWorkers: 'block',
     ...(engine === 'chromium' && { permissions: ['microphone'] }),
     ...options,
   });
@@ -70,32 +70,45 @@ export async function newPage(browser, options = {}) {
         await ctx.resume();
         return out.stream;
       };
-      if (!navigator.mediaDevices) Object.defineProperty(navigator, 'mediaDevices', { value: {} });
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: fake, configurable: true });
+      // On the prototype, because WebKit hands out a new mediaDevices object at will.
+      MediaDevices.prototype.getUserMedia = fake;
     });
   }
   const shot = (name) => page.screenshot({ path: join(shots, `${engine}-${name}.png`) });
   return { context, page, errors, shot };
 }
 
+function watchdog(name) {
+  let dog;
+  const stuck = new Promise((_, reject) => (dog = setTimeout(() => reject(new Error(`${name} got stuck`)), 90000)));
+  stuck.catch(() => {});
+  return [stuck, dog];
+}
+
 // Runs every scenario, a few at a time, and reports all failures.
-export async function runAll(scenarios, atOnce = process.platform === 'win32' ? 1 : 3) {
+// GitHub's machines draw the glass in software, so they take one page at a time.
+const weak = !!process.env.CI && engine === 'chromium';
+export async function runAll(scenarios, atOnce = weak ? 1 : 3) {
   const list = Object.entries(scenarios).filter(([name]) => !process.argv[2] || name.includes(process.argv[2]));
   const failed = [];
   await Promise.all(Array.from({ length: atOnce }, async () => {
     for (let next; (next = list.shift()); ) {
+      const [stuck, dog] = watchdog(next[0]);
       const [name, run] = next;
       const began = Date.now();
       const log = [];
       try {
-        await scenario.run(log, run);
+        await Promise.race([scenario.run(log, run), stuck]);
         console.log(`ok    ${name} (${((Date.now() - began) / 1000).toFixed(1)}s)`);
       } catch (err) {
         failed.push(name);
         console.log(`FAIL  ${name}\n${err.stack.slice(0, 900)}\nBrowser said:\n${log.slice(-12).join('\n')}\n`);
       }
+      clearTimeout(dog);
     }
   }));
-  if (failed.length) process.exitCode = 1;
   console.log(failed.length ? `${failed.length} failed` : `all good in ${engine}`);
+  // Some engines hang while closing, and there's nothing left to wait for.
+  if (failed.length) process.exitCode = 1;
+  setTimeout(() => process.exit(), 5000).unref();
 }

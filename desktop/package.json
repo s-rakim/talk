@@ -1,0 +1,31 @@
+{
+  "name": "fala",
+  "productName": "Fala",
+  "version": "1.0.0",
+  "description": "Voice notes and conversations, translated both ways as they happen.",
+  "author": "s-rakim",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.github.srakim.fala",
+    "files": ["main.js", "preload.js"],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "web",
+        "filter": ["index.html", "app.css", "pill.html", "pill.css", "js/**", "fonts/**", "vendor/**", "icons/**"]
+      }
+    ],
+    "electronLanguages": ["en-US"],
+    "win": { "target": "nsis", "icon": "../icons/icon-512.png" },
+    "nsis": { "artifactName": "Fala-Setup-${version}.exe", "oneClick": true, "perMachine": false }
+  }
+}

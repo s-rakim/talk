@@ -1,4 +1,4 @@
-import { audioContext, meter, StreamPlayer } from './audio.js';
+import { audioContext, StreamPlayer } from './audio.js';
 import { base64ToBytes, bytesToBase64, pcmReader } from './pcm.js';
 import { TurnLog } from './turns.js';
 
@@ -10,17 +10,22 @@ const HINT =
   'You are interpreting a relaxed chat between two close friends. ' +
   'Keep it casual and natural, match their slang, and keep names and numbers exact.';
 
-// One translation session, always into a single target language.
+const SLICE = 640; // 40 ms at 16 kHz
+const MOST_QUEUED = 250; // 10 seconds
+
+// One translation session, always into a single target language. Sound sent
+// while it's still connecting is held and goes out the moment it's ready.
 class Link {
   constructor({ key, target, onInput, onOutput, onAudio, onDrop }) {
     Object.assign(this, { key, target, onInput, onOutput, onAudio, onDrop });
     this.read = pcmReader();
+    this.held = [];
   }
 
   open() {
     return new Promise((resolve, reject) => {
       const ws = (this.ws = new WebSocket(`${URL_BASE}?key=${encodeURIComponent(this.key)}`));
-      const late = setTimeout(() => ws.close(), 12000);
+      const late = setTimeout(() => ws.close(), 8000);
       ws.onopen = () => ws.send(JSON.stringify({
         setup: {
           model: MODEL,
@@ -38,6 +43,7 @@ class Link {
         if (msg.setupComplete) {
           clearTimeout(late);
           this.ready = true;
+          for (const slice of this.held.splice(0)) this.send(slice);
           resolve(this);
         }
         const c = msg.serverContent;
@@ -60,7 +66,11 @@ class Link {
   }
 
   send(int16) {
-    if (this.ws?.readyState !== WebSocket.OPEN || !this.ready) return;
+    if (!this.ready) {
+      if (!this.closed && this.held.length < MOST_QUEUED) this.held.push(int16);
+      return;
+    }
+    if (this.ws.readyState !== WebSocket.OPEN) return;
     const bytes = new Uint8Array(int16.buffer, int16.byteOffset, int16.byteLength);
     this.ws.send(JSON.stringify({
       realtimeInput: { audio: { data: bytesToBase64(bytes), mimeType: 'audio/pcm;rate=16000' } },
@@ -86,55 +96,92 @@ function liveError(code, reason = '') {
   return new Error('The live connection dropped. Check your internet and start again.');
 }
 
-export async function openSource(kind) {
-  if (kind === 'tab') {
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { suppressLocalAudioPlayback: false } });
-    if (!stream.getAudioTracks().length) {
-      stream.getTracks().forEach((t) => t.stop());
-      throw new Error('That share has no sound. Pick a browser tab and tick “Share tab audio”.');
-    }
-    return stream;
-  }
+const micStream = () => {
   if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
   return navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
+};
+
+// Returns the sources to listen to: `mic`, `system` or both. System sound is a
+// browser tab on the web and everything that's playing in the Windows app.
+export async function openSources(kind) {
+  if (kind === 'mic') return { mic: await micStream() };
+  const system = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { suppressLocalAudioPlayback: false } });
+  if (!system.getAudioTracks().length) {
+    system.getTracks().forEach((t) => t.stop());
+    throw new Error('That share has no sound. Pick a browser tab and tick “Share tab audio”.');
+  }
+  if (kind === 'system') return { system };
+  // Without a microphone it can still translate what's playing.
+  const mic = await micStream().catch(() => null);
+  return mic ? { system, mic } : { system };
 }
 
-const SILENCE = new Int16Array(1600);
+export function closeSources(sources) {
+  for (const s of Object.values(sources)) {
+    if (s.listen) s.stop();
+    else s.getTracks().forEach((t) => t.stop());
+  }
+}
+
+const loudness = (slice) => {
+  let sum = 0;
+  for (const s of slice) sum += s * s;
+  return Math.sqrt(sum / slice.length) / 0x8000;
+};
+
+const SILENCE = new Int16Array(SLICE);
 
 export class Interpreter {
-  constructor({ key, mine, theirs, aloud, onTurns, onLevel, onEnd }) {
+  // `oneWay` skips the session that translates your own speech, for audio that
+  // only ever carries the other side.
+  constructor({ key, mine, theirs, oneWay, aloud, onTurns, onLevel, onEnd }) {
     Object.assign(this, { key, aloud, onTurns, onLevel, onEnd });
-    this.sides = [mine, theirs];
+    this.sides = oneWay ? [mine] : [mine, theirs];
+    this.across = { [mine]: theirs, [theirs]: mine };
     this.log = new TurnLog(mine, theirs);
     this.links = {};
     this.voices = {};
     this.drops = 0;
   }
 
-  async start(stream) {
-    this.stream = stream;
+  // Takes { mic, system }, either or both. Each is a MediaStream, or anything with
+  // listen(callback) and stop() that delivers 40 ms slices of 16 kHz audio. Listening starts before the connection
+  // is up, so the first words aren't lost.
+  async start(sources) {
+    this.sources = sources;
     const ctx = audioContext();
-    for (const to of this.sides) this.voices[to] = new StreamPlayer();
+    for (const to of this.sides) this.voices[to] = new StreamPlayer({ eager: true });
     try {
-      await Promise.all([
-        ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url)),
-        ...this.sides.map((to) => this.connect(to)),
-      ]);
+      await Promise.all([this.hear(ctx), ...this.sides.map((to) => this.connect(to))]);
     } catch (err) {
       this.stop();
       throw err;
     }
-    if (this.stopped) return;
+  }
 
-    const src = ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
-    this.mic = new AudioWorkletNode(ctx, 'mic', { numberOfOutputs: 0 });
-    this.mic.port.onmessage = ({ data }) => this.feed(data);
-    src.connect(this.mic);
-    this.unmeter = meter(ctx, src, this.onLevel);
+  async hear(ctx) {
     this.timer = setInterval(() => this.log.settle(performance.now()), 400);
-    stream.getAudioTracks()[0].onended = () => this.stop();
+    const list = Object.entries(this.sources);
+    if (list.some(([, s]) => !s.listen)) {
+      await ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url));
+      if (this.stopped) return;
+    }
+    this.nodes = [];
+    for (const [from, source] of list) {
+      const hear = (slice) => this.feed(slice, from);
+      if (source.listen) {
+        source.listen(hear);
+        continue;
+      }
+      const node = new AudioWorkletNode(ctx, 'mic', { numberOfOutputs: 0 });
+      node.port.onmessage = ({ data }) => hear(data);
+      const src = ctx.createMediaStreamSource(new MediaStream(source.getAudioTracks()));
+      src.connect(node);
+      this.nodes.push(src, node);
+      source.getAudioTracks()[0].onended = () => this.stop();
+    }
   }
 
   async connect(to) {
@@ -172,15 +219,35 @@ export class Interpreter {
     }
   }
 
-  // While a translation plays through the speaker, the other session would hear
-  // it and translate it straight back. It gets silence until the speaker is done.
-  feed(slice) {
+  // What's playing on the device goes to the session that translates into your
+  // language, and your microphone goes to the one that translates into theirs.
+  // When nothing is playing the microphone feeds both, for people in the room.
+  feed(slice, from) {
     const [mine, theirs] = this.sides;
-    for (const [to, other] of [[mine, theirs], [theirs, mine]]) {
-      const voice = this.voices[other];
-      const echo = this.aloud && voice.next + 0.25 > voice.ctx.currentTime;
-      this.links[to].send(echo ? SILENCE : slice);
+    const now = performance.now();
+    const loud = loudness(slice);
+    this.onLevel(Math.min(1, loud * 5), from);
+    if (from === 'system') {
+      if (loud > 0.003) this.playingAt = now;
+      if (this.playing(now) || !this.sources.mic) this.give(mine, slice);
+      return;
     }
+    // The microphone also picks up the speaker, so it waits while sound plays.
+    const playing = this.playing(now);
+    if (!playing) this.give(mine, slice);
+    if (theirs) this.give(theirs, playing ? SILENCE : slice);
+  }
+
+  playing(now) {
+    return now - (this.playingAt ?? -1e9) < 300;
+  }
+
+  // While a translation is being spoken, the other session would hear it and
+  // translate it straight back. It gets silence until the speaker is done.
+  give(to, slice) {
+    const voice = this.voices[this.across[to]];
+    const echo = this.aloud && voice && voice.next + 0.25 > voice.ctx.currentTime;
+    this.links[to]?.send(echo ? SILENCE : slice);
   }
 
   setAloud(on) {
@@ -188,7 +255,7 @@ export class Interpreter {
     if (on) return;
     for (const to of this.sides) {
       this.voices[to].mute();
-      this.voices[to] = new StreamPlayer();
+      this.voices[to] = new StreamPlayer({ eager: true });
     }
   }
 
@@ -196,9 +263,9 @@ export class Interpreter {
     if (this.stopped) return;
     this.stopped = true;
     clearInterval(this.timer);
-    this.unmeter?.();
-    this.mic?.disconnect();
-    this.stream?.getTracks().forEach((t) => t.stop());
+    this.nodes?.forEach((n) => n.disconnect());
+    closeSources(this.sources ?? {});
+    this.onLevel(0);
     Object.values(this.links).forEach((l) => l.close());
     Object.values(this.voices).forEach((v) => v.mute());
     if (navigator.audioSession) navigator.audioSession.type = 'playback';
@@ -206,11 +273,13 @@ export class Interpreter {
   }
 }
 
-// Retells a finished recording in the speaker's own voice. It is fed at normal
-// speed, so the translation keeps pace with the original.
+// Retells a finished recording in the speaker's own voice, starting within a
+// couple of seconds however long the note is. It is fed at normal speed, so the
+// translation keeps pace with the original.
 export async function retell({ key, samples, target, onChunk, signal }) {
   let last = 0;
   let dropped;
+  let voiced = 0;
   const link = new Link({
     key,
     target,
@@ -221,17 +290,30 @@ export async function retell({ key, samples, target, onChunk, signal }) {
     onDrop: (err) => (dropped = err),
   });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  await link.open();
+  const over = () => {
+    if (dropped) throw dropped;
+    signal?.throwIfAborted();
+    if (!last && voiced && performance.now() - voiced > 6000) throw new Error('The live voice didn’t answer.');
+  };
+  const opening = link.open();
+  opening.catch((err) => (dropped = err));
   try {
     const began = performance.now();
-    for (let i = 0; i < samples.length && !dropped && !signal?.aborted; i += 1600) {
-      link.send(samples.slice(i, i + 1600));
-      await wait(began + (i / 1600 + 1) * 100 - performance.now());
+    for (let i = 0; i < samples.length; i += SLICE) {
+      over();
+      const slice = samples.slice(i, i + SLICE);
+      if (!voiced && slice.some((v) => Math.abs(v) > 600)) voiced = performance.now();
+      link.send(slice);
+      await wait(began + (i / SLICE + 1) * 40 - performance.now());
     }
+    await opening;
     link.finish();
     const ended = performance.now();
-    while (!dropped && !signal?.aborted && performance.now() - Math.max(last, ended) < 3500) await wait(200);
-    if (!last) throw dropped ?? new Error('Nothing came back.');
+    while (performance.now() - Math.max(last, ended) < (last ? 2500 : 6000)) {
+      over();
+      await wait(100);
+    }
+    if (!last) throw new Error('The live voice didn’t answer.');
   } finally {
     link.close();
   }

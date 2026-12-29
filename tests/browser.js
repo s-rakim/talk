@@ -20,7 +20,7 @@ const sse = (events) => events.map((e) => `data: ${JSON.stringify(e)}\r\n\r\n`).
 const site = await serve();
 const browser = await launch();
 
-async function open({ key = 'good', reply = PT, options } = {}) {
+async function open({ key = 'good', reply = PT, ownVoice = false, options } = {}) {
   const tab = await newPage(browser, options);
   const { page } = tab;
   const seen = { reads: [], speaks: [], live: [] };
@@ -43,6 +43,7 @@ async function open({ key = 'good', reply = PT, options } = {}) {
         ...body.contents[0].parts[0].inlineData,
       });
       if (plan.failModels.includes(model)) return reject(429, 'Quota exceeded');
+      await new Promise((r) => setTimeout(r, plan.slowText ?? 0));
       const parts = plan.reply.match(/[\s\S]{1,23}/g).map((text) => ({ candidates: [{ content: { parts: [{ text }] } }] }));
       return route.fulfill({ headers: events, body: sse(parts) });
     }
@@ -66,19 +67,25 @@ async function open({ key = 'good', reply = PT, options } = {}) {
       const msg = JSON.parse(raw);
       if (msg.setup) {
         link.to = msg.setup.generationConfig.translationConfig.targetLanguageCode;
-        ws.send(JSON.stringify({ setupComplete: {} }));
+        setTimeout(() => ws.send(JSON.stringify({ setupComplete: {} })), plan.slowConnect ?? 0);
       }
       if (msg.realtimeInput?.audio) {
         const pcm = Buffer.from(msg.realtimeInput.audio.data, 'base64');
-        link.badSize ||= pcm.length !== 3200;
+        link.badSize ||= pcm.length !== 1280;
         link.chunks++;
+        if (plan.talks && link.chunks % 10 === 0) {
+          link.say({ modelTurn: { parts: [{ inlineData: { data: tone(0.4).toString('base64'), mimeType: 'audio/pcm;rate=24000' } }] } });
+        }
         if (pcm.every((b) => b === 0)) link.silent++;
       }
     });
     link.say = (content) => ws.send(JSON.stringify({ serverContent: content }));
   });
 
-  if (key) await page.addInitScript((k) => localStorage.setItem('fala.key', JSON.stringify(k)), key);
+  await page.addInitScript(([k, own]) => {
+    if (k) localStorage.setItem('fala.key', JSON.stringify(k));
+    localStorage.setItem('fala.ownVoice', own);
+  }, [key, ownVoice]);
   await page.goto(site.home);
   await page.waitForFunction(() => document.querySelector('#theirs-short').textContent);
   const addNote = () => page.setInputFiles('#file', NOTE);
@@ -207,14 +214,14 @@ await runAll({
     const [en, pt] = ['en', 'pt-BR'].map((to) => seen.live.find((l) => l.to === to));
     await page.waitForTimeout(800);
     assert.ok(en.chunks > 2 && pt.chunks > 2, `both sessions hear the microphone (${en.chunks}, ${pt.chunks})`);
-    assert.ok(!en.badSize && !pt.badSize, 'audio goes out in 100 ms slices');
+    assert.ok(!en.badSize && !pt.badSize, 'audio goes out in 40 ms slices');
     const before = pt.silent;
     const data = tone(1.5).toString('base64');
     en.say({ inputTranscription: { text: 'Você vem amanhã?', languageCode: 'pt-BR' } });
     en.say({ outputTranscription: { text: 'Are you coming tomorrow?' }, modelTurn: { parts: [{ inlineData: { data, mimeType: 'audio/pcm;rate=24000' } }] } });
     await page.getByText('Are you coming tomorrow?').waitFor();
     await page.waitForTimeout(1100);
-    assert.ok(pt.silent - before >= 5, `the other session gets silence while a translation plays (${pt.silent - before})`);
+    assert.ok(pt.silent - before >= 12, `the other session gets silence while a translation plays (${pt.silent - before})`);
     await page.waitForTimeout(1300);
     const after = pt.silent;
     pt.say({ inputTranscription: { text: 'Yeah, I’ll be there at three.', languageCode: 'en' } });
@@ -230,6 +237,80 @@ await runAll({
     assert.equal(seen.live.length, links + 1, 'reconnects after a drop');
     await page.getByRole('button', { name: 'Stop' }).click();
     await page.getByText('Live conversation', { exact: true }).waitFor();
+    await close();
+  },
+
+  async 'a received note starts talking before its text is ready'() {
+    const { page, seen, plan, addNote, close } = await open({ ownVoice: true });
+    Object.assign(plan, { talks: true, slowText: 2500 });
+    await page.evaluate(() => document.querySelector('#add').addEventListener('click', (e) => e.preventDefault()));
+    const picking = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Add note' }).click();
+    await (await picking).setFiles(NOTE);
+    await page.waitForFunction(() => Number(document.body.style.getPropertyValue('--level')) > 0.05);
+    assert.equal(await page.locator('.said').isVisible(), false, 'sound comes first');
+    await page.getByText('total nightmare').waitFor();
+    await page.waitForFunction(() => !document.querySelector('.wave input').disabled);
+    assert.equal(seen.speaks.length, 0, 'no second voice was made');
+    assert.equal(seen.live[0].to, 'en');
+
+    // Something in your own language is a reply, so the head start is dropped.
+    plan.reply = EN;
+    await addNote();
+    await page.getByText('Chego aí às três').waitFor();
+    await ready(page);
+    assert.equal(seen.speaks.length, 1);
+    await close();
+  },
+
+  async 'live: hears the device and the microphone together'() {
+    const { page, seen, close } = await open();
+    // Stands in for WhatsApp playing in another tab, with a volume knob.
+    await page.evaluate(() => {
+      MediaDevices.prototype.getDisplayMedia = async () => {
+        const ctx = new AudioContext();
+        const osc = ctx.createOscillator();
+        window.volume = ctx.createGain();
+        volume.gain.value = 0;
+        const out = ctx.createMediaStreamDestination();
+        osc.connect(volume).connect(out);
+        osc.start();
+        await ctx.resume();
+        return out.stream;
+      };
+    });
+    await page.getByRole('button', { name: 'Go live' }).click();
+    await page.getByRole('button', { name: /Browser tab and microphone/ }).click();
+    await page.getByText('Listening for English and Portuguese').waitFor();
+    const [en, pt] = ['en', 'pt-BR'].map((to) => seen.live.find((l) => l.to === to));
+    const during = async (run) => {
+      await run();
+      await page.waitForTimeout(500);
+      const from = [en.chunks, en.silent, pt.chunks, pt.silent];
+      await page.waitForTimeout(1200);
+      const [a, b, c, d] = [en.chunks, en.silent, pt.chunks, pt.silent].map((v, i) => v - from[i]);
+      return { en: a, enSilent: b, pt: c, ptSilent: d };
+    };
+    const quiet = await during(() => {});
+    assert.ok(quiet.ptSilent < quiet.pt / 2, `nothing playing: your voice goes out (${JSON.stringify(quiet)})`);
+    const loud = await during(() => page.evaluate(() => (window.volume.gain.value = 0.5)));
+    assert.ok(loud.en > 10 && loud.enSilent < 3, `playing: it goes to the English side (${JSON.stringify(loud)})`);
+    assert.ok(loud.ptSilent >= loud.pt * 0.8, `and the microphone waits (${JSON.stringify(loud)})`);
+    assert.ok(loud.en < quiet.en * 1.6, 'without sending both at once');
+    await page.getByRole('button', { name: 'Stop' }).click();
+    await close();
+  },
+
+  async 'live: words said while connecting are not lost'() {
+    const { page, seen, plan, close } = await open();
+    plan.slowConnect = 1500;
+    await page.getByRole('button', { name: 'Go live' }).click();
+    const mic = page.locator('#source[open]').getByRole('button', { name: /Microphone/ });
+    if (await mic.waitFor({ timeout: 1500 }).then(() => true, () => false)) await mic.click();
+    await page.getByText('Listening for English and Portuguese').waitFor();
+    await page.waitForTimeout(150);
+    assert.ok(seen.live[0].chunks > 15, `sent ${seen.live[0].chunks} slices straight after connecting`);
+    await page.getByRole('button', { name: 'Stop' }).click();
     await close();
   },
 

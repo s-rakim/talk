@@ -33,13 +33,20 @@
   --annatto-solid: #c2371f;
   --ring: light-dark(#0b4a50, #ffd36b);
 
+  /* The Android app sets these itself. */
+  --inset-top: env(safe-area-inset-top);
+  --inset-bottom: env(safe-area-inset-bottom);
   --r-card: 26px;
   --r-ctl: 14px;
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ease-sheet: cubic-bezier(.32, .72, 0, 1);
   --side: max(16px, env(safe-area-inset-left), env(safe-area-inset-right));
-  --dock: calc(112px + env(safe-area-inset-bottom));
+  --dock: calc(112px + var(--inset-bottom));
 }
+
+/* Your own messages take the colour of the waves. */
+[data-waves=blue] { --mine: light-dark(rgb(17 55 110 / .9), rgb(158 198 246 / .9)); --mine-ink: light-dark(#f2f7fd, #0a1d38); --mine-ink-2: light-dark(#c4d8ef, #25446d); }
+[data-waves=lilac] { --mine: light-dark(rgb(74 58 128 / .9), rgb(205 192 243 / .9)); --mine-ink: light-dark(#f7f4fd, #20163f); --mine-ink-2: light-dark(#d8cff0, #45386f); }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { height: 100%; -webkit-text-size-adjust: 100%; }
@@ -67,14 +74,14 @@ small { display: block; font-size: .8125rem; line-height: 1.35; color: var(--ink
 
 /* Controls: the glass itself is painted by the canvas underneath. */
 .bar, .dock { position: fixed; z-index: 2; left: 50%; translate: -50%; width: min(100%, 680px); padding-inline: var(--side); }
-.bar { top: 0; padding-top: calc(12px + env(safe-area-inset-top)); display: flex; justify-content: space-between; pointer-events: none; }
+.bar { top: 0; padding-top: calc(12px + var(--inset-top)); display: flex; justify-content: space-between; pointer-events: none; }
 .bar > * { pointer-events: auto; }
 .brand { height: 48px; padding: 0 20px 2px; border-radius: 24px; display: grid; place-items: center; font-size: 1.375rem; font-weight: 800; letter-spacing: -.02em; line-height: 1; }
 .pair-pill { height: 48px; min-width: 0; margin-inline: 8px; padding: 0 16px; border-radius: 24px; display: flex; align-items: center; gap: 8px; font-size: .9375rem; font-weight: 600; }
 .pair-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pair-pill .i { width: 17px; height: 17px; }
 .round { width: 48px; height: 48px; border-radius: 24px; display: grid; place-items: center; flex: none; }
-.dock { bottom: 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+.dock { bottom: 0; padding-bottom: calc(18px + var(--inset-bottom)); }
 .row { display: none; align-items: center; }
 [data-mode=idle] .idle, [data-mode=recording] .recording, [data-mode=live] .living { display: flex; animation: settle .22s .06s var(--ease-out) backwards; }
 @keyframes settle { from { opacity: 0; } }
@@ -102,7 +109,7 @@ main {
   inset: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: calc(76px + env(safe-area-inset-top)) var(--side) calc(var(--dock) + 16px);
+  padding: calc(76px + var(--inset-top)) var(--side) calc(var(--dock) + 16px);
   scroll-padding-block: 90px calc(var(--dock) + 16px);
 }
 #thread { max-width: 648px; margin-inline: auto; display: flex; flex-direction: column; gap: 14px; }
@@ -181,8 +188,8 @@ details p { color: var(--ink-2); padding-bottom: 8px; text-wrap: pretty; overflo
 /* Sheets */
 .sheet {
   width: min(100% - 24px, 460px);
-  max-height: calc(100dvh - 24px - env(safe-area-inset-top));
-  margin: auto auto calc(12px + env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 24px - var(--inset-top));
+  margin: auto auto calc(12px + var(--inset-bottom));
   border: 0;
   padding: 20px 22px 22px;
   border-radius: 32px;
@@ -225,6 +232,13 @@ select {
 .between .round { background: var(--well); width: 44px; height: 44px; justify-self: center; margin-bottom: -14px; }
 .between .round .i { rotate: 90deg; }
 .sheet .between + .help { margin-top: 16px; font-size: .9375rem; }
+.waves { border: 0; margin: 16px 0 8px; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.waves legend { padding: 0; margin-bottom: 8px; font-weight: 600; font-size: .9375rem; }
+.waves label { position: relative; display: grid; justify-items: center; gap: 5px; min-height: 72px; align-content: center; border-radius: var(--r-ctl); font-size: .875rem; font-weight: 500; cursor: pointer; }
+.waves input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.waves i { width: 34px; height: 34px; border-radius: 50%; background: var(--s); box-shadow: inset 0 2px 1px rgb(255 255 255 / .35), inset 0 -3px 5px rgb(0 0 0 / .2); }
+.waves label:has(:checked) { background: var(--well); box-shadow: inset 0 0 0 2px var(--ink); }
+.waves label:has(:focus-visible) { outline: 3px solid var(--ring); outline-offset: 2px; }
 .switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding-block: 6px; font-weight: 500; cursor: pointer; }
 .switch input { appearance: none; flex: none; width: 52px; height: 32px; margin: 0; border-radius: 16px; background: light-dark(#7b8b88, #56706d); position: relative; cursor: pointer; transition: background-color .2s ease; }
 .switch input::after { content: ''; position: absolute; inset: 3px auto auto 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .3); transition: translate .2s var(--ease-out); }
