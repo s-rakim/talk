@@ -2,3 +2,6 @@ node_modules/
 .DS_Store
 tests/shots/
 desktop/dist/
+*.p12
+*.jks
+*signing-key*

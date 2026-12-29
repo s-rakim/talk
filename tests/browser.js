@@ -68,6 +68,7 @@ async function open({ key = 'good', reply = PT, ownVoice = false, options, path 
       if (msg.setup) {
         link.to = msg.setup.generationConfig.translationConfig.targetLanguageCode;
         link.echo = msg.setup.generationConfig.translationConfig.echoTargetLanguage;
+        link.voice = msg.setup.generationConfig.speechConfig?.voiceConfig.prebuiltVoiceConfig.voiceName ?? 'own';
         setTimeout(() => ws.send(JSON.stringify({ setupComplete: {} })), plan.slowConnect ?? 0);
       }
       if (msg.realtimeInput?.audioStreamEnd) {
@@ -217,6 +218,7 @@ await runAll({
     await page.waitForFunction(() => document.querySelector('#rec-time').textContent !== '0:00');
     const [link] = seen.live;
     assert.equal(link.to, 'pt-BR', 'only the language being sent');
+    assert.equal(link.voice, 'own', 'in the voice of whoever is speaking');
     link.say({ inputTranscription: { text: 'I’ll be there at three.', languageCode: 'en' } });
     link.say({ outputTranscription: { text: 'Chego aí às três.' }, modelTurn: { parts: [{ inlineData: { data: tone(1.5).toString('base64') } }] } });
     await page.waitForTimeout(200);
@@ -237,6 +239,8 @@ await runAll({
     await again.page.getByRole('button', { name: 'Translate' }).click();
     await again.page.getByText('Chego aí às três').waitFor();
     await ready(again.page);
+    assert.equal(again.seen.live.length, 2, 'your own voice gets a second try');
+    await again.page.getByText('In Fala’s voice. Yours didn’t come through').waitFor();
     assert.equal(again.seen.reads[0].mimeType, 'audio/wav');
     await again.close();
   },
@@ -476,6 +480,35 @@ await runAll({
     const shared = await (await page.waitForFunction(() => phone.shared)).jsonValue();
     assert.match(shared.name, /^fala-.*\.mp3$/);
     assert.ok(shared.size > 8000, `${shared.size}`);
+    await close();
+  },
+
+  async 'pill: hears them in their own voice, and asks before using another for yours'() {
+    const { page, seen, close } = await open({ path: 'pill.html', init: fakePhone, ownVoice: true, reply: EN });
+    await page.getByLabel('Listen', { exact: true }).check({ force: true });
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.evaluate(() => phone.play(0.3, 1));
+    await page.waitForTimeout(500);
+    assert.equal(seen.live[0].voice, 'own');
+    await page.getByRole('button', { name: 'Stop' }).click();
+
+    await page.getByRole('button', { name: 'Record a reply' }).click();
+    await page.evaluate(() => phone.play(0.3, 1, 'mic'));
+    await page.waitForTimeout(1200);
+    await page.getByRole('button', { name: 'Send in Portuguese' }).click();
+    await page.getByText('Your own voice didn’t come through').waitFor({ timeout: 25000 });
+    assert.equal(await page.evaluate(() => phone.shared), null, 'nothing is sent behind your back');
+    await page.getByRole('button', { name: 'Send in Fala’s voice' }).click();
+    await page.waitForFunction(() => phone.shared);
+    await close();
+  },
+
+  async 'pill: uses the voice you picked instead, if you picked one'() {
+    const { page, seen, close } = await open({ path: 'pill.html', init: fakePhone });
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.evaluate(() => phone.play(0.3, 1));
+    await page.waitForTimeout(500);
+    assert.equal(seen.live[0].voice, 'Orus');
     await close();
   },
 

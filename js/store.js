@@ -63,6 +63,9 @@ const DEFAULTS = {
   takeOver: true,
 };
 
+// Undefined means "sound like the person speaking".
+export const fixedVoice = (which) => (settings[which] === 'own' ? undefined : settings[which]);
+
 export const settings = new Proxy({}, {
   get(_, name) {
     const raw = localStorage.getItem(`fala.${name}`);

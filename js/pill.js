@@ -3,11 +3,11 @@
 import { audioContext, packVoice, unlock } from './audio.js';
 import { speak, translateNote } from './gemini.js';
 import { joinSentences, shortName } from './languages.js';
-import { Interpreter, listenTo, loudness, openSources } from './live.js';
+import { Interpreter, listenTo, loudness, openSources, retell } from './live.js';
 import { native, phoneSources, PhoneVoice } from './native.js';
 import { bytesToBase64, concatInt16, encodeWav } from './pcm.js';
 import { Reply } from './reply.js';
-import { settings } from './store.js';
+import { fixedVoice, settings } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const { body } = document;
@@ -228,6 +228,8 @@ async function connect(sources) {
     theirs: settings.theirs,
     oneWay: !sources.mic,
     aloud: mode === 'listen',
+    voiceIn: fixedVoice('voiceIn'),
+    voiceOut: fixedVoice('voiceOut'),
     takeover: holding && !native.desktop,
     makeVoice: holding && !native.desktop ? () => new PhoneVoice() : undefined,
     onLevel: level,
@@ -320,6 +322,14 @@ async function record() {
   await mine.start();
 }
 
+async function send(pcm) {
+  const { blob } = await packVoice(pcm);
+  const name = `fala-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.mp3`;
+  await native.share(name, bytesToBase64(new Uint8Array(await blob.arrayBuffer())));
+  if (native.desktop) message('Saved to Downloads. Drag it into the chat.');
+  else view(null);
+}
+
 async function finishReply() {
   const mine = reply;
   if (!mine) return;
@@ -327,28 +337,33 @@ async function finishReply() {
   $('reply-done').disabled = true;
   try {
     const { recording, voice } = await mine.finish();
-    let pcm = voice;
-    if (!pcm) {
-      message('Making your voice note…');
-      const note = await translateNote({
-        key: settings.key, bytes: encodeWav(recording, 16000), mime: 'audio/wav', mine: settings.mine, theirs: settings.theirs,
-      });
-      if (note.lang === 'none') throw new Error('No one’s speaking in this recording. Try again.');
+    if (voice) return await send(voice);
+
+    message('Making your voice note…');
+    const own = settings.voiceOut === 'own';
+    if (own) {
+      // Another go from the recording before settling for a voice that isn't yours.
       const parts = [];
-      await speak({
-        key: settings.key,
-        text: joinSentences(note.pairs.map((p) => p.t), settings.theirs),
-        lang: settings.theirs,
-        voice: settings.voiceOut === 'own' ? 'Puck' : settings.voiceOut,
-        onChunk: (c) => parts.push(c),
-      });
-      pcm = concatInt16(parts);
+      const told = await retell({ key: settings.key, samples: recording, target: settings.theirs, onChunk: (c) => parts.push(c) })
+        .then(() => true, (err) => console.warn('Own voice', err.message));
+      if (told) return await send(concatInt16(parts));
     }
-    const { blob } = await packVoice(pcm);
-    const name = `fala-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.mp3`;
-    await native.share(name, bytesToBase64(new Uint8Array(await blob.arrayBuffer())));
-    if (native.desktop) message('Saved to Downloads. Drag it into the chat.');
-    else view(null);
+    const note = await translateNote({
+      key: settings.key, bytes: encodeWav(recording, 16000), mime: 'audio/wav', mine: settings.mine, theirs: settings.theirs,
+    });
+    if (note.lang === 'none') throw new Error('No one’s speaking in this recording. Try again.');
+    const parts = [];
+    await speak({
+      key: settings.key,
+      text: joinSentences(note.pairs.map((p) => p.t), settings.theirs),
+      lang: settings.theirs,
+      voice: own ? 'Puck' : settings.voiceOut,
+      onChunk: (c) => parts.push(c),
+    });
+    const made = concatInt16(parts);
+    if (!own) return await send(made);
+    // Never passed off as yours without you knowing.
+    message('Your own voice didn’t come through this time. Send this in Fala’s voice, or tap the microphone to record again.', 'Send in Fala’s voice', () => send(made));
   } catch (err) {
     message(err.message, 'Record again', record);
   }

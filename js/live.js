@@ -16,8 +16,9 @@ const MOST_QUEUED = 250; // 10 seconds
 // One translation session, always into a single target language. Sound sent
 // while it's still connecting is held and goes out the moment it's ready.
 export class Link {
-  constructor({ key, target, echo = false, onInput, onOutput, onAudio, onTurnEnd, onDrop }) {
-    Object.assign(this, { key, target, echo, onInput, onOutput, onAudio, onTurnEnd, onDrop });
+  // Without a `voice` Gemini copies whoever is speaking.
+  constructor({ key, target, voice, echo = false, onInput, onOutput, onAudio, onTurnEnd, onDrop }) {
+    Object.assign(this, { key, target, voice, echo, onInput, onOutput, onAudio, onTurnEnd, onDrop });
     this.read = pcmReader();
     this.held = [];
   }
@@ -34,6 +35,7 @@ export class Link {
           outputAudioTranscription: {},
           generationConfig: {
             responseModalities: ['AUDIO'],
+            ...(this.voice && { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.voice } } } }),
             translationConfig: { targetLanguageCode: this.target, echoTargetLanguage: this.echo },
           },
         },
@@ -159,13 +161,16 @@ const SILENCE = new Int16Array(SLICE);
 export class Interpreter {
   // `oneWay` skips the session that translates your own speech, for audio that
   // only ever carries the other side.
+  // `voiceIn` and `voiceOut` name fixed voices for each direction. Left out, the
+  // translation sounds like the person who said it.
   // `takeover` means other apps are muted, so speech that needs no translation is
   // repeated instead of skipped. `makeVoice` says where translations are played.
-  constructor({ key, mine, theirs, oneWay, aloud, takeover, makeVoice, onTurns, onLevel, onEnd }) {
+  constructor({ key, mine, theirs, oneWay, aloud, takeover, makeVoice, voiceIn, voiceOut, onTurns, onLevel, onEnd }) {
     Object.assign(this, { key, aloud, takeover, onTurns, onLevel, onEnd });
     this.makeVoice = makeVoice ?? (() => new StreamPlayer({ eager: true }));
     this.sides = oneWay ? [mine] : [mine, theirs];
     this.across = { [mine]: theirs, [theirs]: mine };
+    this.speakers = { [mine]: voiceIn, [theirs]: voiceOut };
     this.log = new TurnLog(mine, theirs);
     this.links = {};
     this.voices = {};
@@ -205,6 +210,7 @@ export class Interpreter {
     const link = new Link({
       key: this.key,
       target: to,
+      voice: this.speakers[to],
       echo: !!this.takeover && this.sides.length === 1,
       onInput: (text, lang) => {
         this.log.input(to, text, lang);

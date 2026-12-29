@@ -6,7 +6,7 @@ import { closeSources, Interpreter, openSources, retell } from './live.js';
 import { native } from './native.js';
 import { base64ToBytes, bytesToBase64, encodeWav, peaksOf, toFloat } from './pcm.js';
 import { Reply } from './reply.js';
-import { clearNotes, deleteNote, loadNotes, saveNote, settings } from './store.js';
+import { clearNotes, deleteNote, fixedVoice, loadNotes, saveNote, settings } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const VOICES = ['Orus', 'Puck', 'Charon', 'Fenrir', 'Kore', 'Leda', 'Aoede', 'Zephyr'];
@@ -160,7 +160,7 @@ class NoteView {
       if (this.said.textContent !== text) this.said.textContent = text;
     }
 
-    const status = note.error || note.step || '';
+    const status = note.error || note.step || note.remark || '';
     this.status.hidden = !status;
     this.status.textContent = status;
     this.status.className = `status ${note.error ? 'bad' : note.step ? 'busy' : ''}`;
@@ -481,8 +481,8 @@ player.audio.onpause = player.audio.onended = () => {
 /* Translating a note */
 
 // What gets stored: everything except work in progress.
-function clean({ id, at, kind, mine, lang, to, pairs, slang, done, original, voice, error }) {
-  return { id, at, kind, mine, lang, to, pairs, slang, done, original, voice, error };
+function clean({ id, at, kind, mine, lang, to, pairs, slang, done, original, voice, remark, error }) {
+  return { id, at, kind, mine, lang, to, pairs, slang, done, original, voice, remark, error };
 }
 
 let queue = Promise.resolve();
@@ -599,14 +599,15 @@ async function voiceFor(note, aloud = false, decoded = null) {
   const signal = note.abort?.signal;
   const { early } = note;
   note.early = null;
-  Object.assign(note, { streaming: true, error: '', step: aloud ? '' : 'Making the voice note…' });
+  const own = (note.mine ? settings.voiceOut : settings.voiceIn) === 'own';
+  Object.assign(note, { streaming: true, error: '', remark: '', step: aloud ? '' : 'Making the voice note…' });
   let stream = early?.stream ?? newStream(view, aloud);
   repaint(note);
   const onChunk = (samples) => stream.push(samples);
 
   try {
     let told = await early?.told;
-    if (!early && settings.voiceIn === 'own' && !note.mine) {
+    if (!early && own) {
       const { samples } = decoded ?? await decode(note.original.blob);
       told = await retell({ key: settings.key, samples: toPcm(samples), target: lang, onChunk, signal }).then(() => true, (err) => {
         console.warn('Own voice unavailable', err);
@@ -620,6 +621,7 @@ async function voiceFor(note, aloud = false, decoded = null) {
         player.release(stream);
         stream = newStream(view, aloud);
       }
+      if (own) note.remark = note.mine ? 'In Fala’s voice. Yours didn’t come through this time.' : 'In Fala’s voice. Theirs didn’t come through this time.';
       await speak({ key: settings.key, text, lang, voice: note.mine ? studio(settings.voiceOut, 'Puck') : studio(settings.voiceIn, 'Orus'), onChunk, signal });
     }
     stream.end();
@@ -757,6 +759,8 @@ async function startLive(kind) {
     mine: settings.mine,
     theirs: settings.theirs,
     aloud: settings.aloud,
+    voiceIn: fixedVoice('voiceIn'),
+    voiceOut: fixedVoice('voiceOut'),
     onLevel: setLevel,
     onTurns: (turns) => {
       if (turns.length) $('live-status').hidden = true;

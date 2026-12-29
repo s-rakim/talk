@@ -48,6 +48,10 @@ npm install --no-save playwright && npm run test:browser
 
 GitHub Actions runs these in Safari's engine, Chrome and Firefox, tries the APK on an emulator and drives the Windows app. Changing `VERSION` publishes both apps to Releases. Add a `GEMINI_API_KEY` repository secret and it also checks the real service.
 
+## Releasing
+
+Change `VERSION` and push. The APK has to be signed with Fala's own key, which lives in the `ANDROID_SIGNING_KEY` repository secret, or nothing is published. Keep a copy of that key somewhere safe. If it's lost, people have to uninstall the app before they can update.
+
 ## Credits
 
 Type is [Gabarito](https://github.com/naipefoundry/gabarito) by Naipe Foundry, from Brazil (OFL). MP3s are made with [lamejs](https://github.com/breezystack/lamejs) (LGPL).
