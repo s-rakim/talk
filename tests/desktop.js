@@ -13,11 +13,13 @@ const exe = process.env.FALA_EXE;
 const shots = join(root, 'tests/shots');
 mkdirSync(shots, { recursive: true });
 
+// The fake microphone fakes system sound as well, so real sound gets its own run.
 const fakes = ['--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${fixture('en.wav')}`];
-const app = await _electron.launch({
+const launch = (...args) => _electron.launch({
   executablePath: exe ?? require(join(root, 'desktop/node_modules/electron')),
-  args: [...(exe ? [] : [join(root, 'desktop')]), ...fakes, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
+  args: [...(exe ? [] : [join(root, 'desktop')]), ...args, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
 });
+const app = await launch(...fakes);
 try {
   const home = await app.firstWindow();
   home.setDefaultTimeout(20000);
@@ -58,21 +60,40 @@ try {
   assert.ok(Math.abs(orb.x + orb.width - idle.x - idle.width) < 3, 'towards the edge it sits on');
   console.log('ok    shrinks out of the way');
 
-  if (process.platform === 'win32') {
-    await start(pill, 'system');
-    await pill.waitForTimeout(1500);
-    const before = await heard(pill);
-    const sound = fixture('en.wav').replaceAll("'", "''");
-    spawn('powershell', ['-NoProfile', '-Command', `(New-Object Media.SoundPlayer '${sound}').PlaySync()`], { stdio: 'inherit' });
-    await pill.waitForFunction(() => window.links.some((l) => l.loud > 25), null, { timeout: 15000 }).catch(() => {});
-    const after = await heard(pill);
-    console.log(`      ${JSON.stringify({ before, after, ...(await status(pill)) })} ${log.slice(-3).join(' | ')}`);
-    assert.equal(before.length, 0, 'waits while the computer is quiet');
-    assert.ok(after[0]?.loud > 25, 'hears another program');
-    assert.equal(after.length, 1);
-    console.log('ok    hears another program and starts by itself');
-  }
-  console.log('all good');
 } finally {
   await app.close();
 }
+
+if (process.platform === 'win32') {
+  const real = await launch();
+  try {
+    const home = await real.firstWindow();
+    await home.getByRole('button', { name: 'Float', exact: true }).waitFor();
+    await home.evaluate(fakeGemini);
+    const opening = real.waitForEvent('window');
+    await home.getByRole('button', { name: 'Float', exact: true }).click();
+    const pill = await opening;
+    const log = [];
+    pill.on('console', (m) => log.push(m.text()));
+    await pill.waitForFunction(() => document.querySelector('#go')?.onclick);
+    await pill.evaluate(fakeGemini);
+    const cards = await pill.evaluate(async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput').length);
+    await start(pill, 'system');
+    await pill.waitForTimeout(2000);
+    if (cards === 0) {
+      const now = await status(pill);
+      assert.match(now.says, /isn’t sharing its sound/, `says what's wrong: ${JSON.stringify(now)} ${log.join(' | ')}`);
+      console.log('ok    explains itself on a computer without a sound card');
+      console.log('NOT TESTED: hearing other programs. This machine has no sound card.');
+    } else {
+      assert.equal((await heard(pill)).length, 0, 'waits while the computer is quiet');
+      const sound = fixture('en.wav').replaceAll("'", "''");
+      spawn('powershell', ['-NoProfile', '-Command', `(New-Object Media.SoundPlayer '${sound}').PlaySync()`], { stdio: 'inherit' });
+      await pill.waitForFunction(() => window.links.some((l) => l.loud > 25), null, { timeout: 15000 });
+      console.log(`ok    hears another program and starts by itself: ${JSON.stringify(await heard(pill))}`);
+    }
+  } finally {
+    await real.close();
+  }
+}
+console.log('all good');

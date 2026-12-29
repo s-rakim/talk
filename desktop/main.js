@@ -138,7 +138,7 @@ app.whenReady().then(() => {
   });
 
   const ours = (url) => url?.startsWith(HOME);
-  const allowed = ['media', 'display-capture', 'clipboard-sanitized-write', 'screen-wake-lock'];
+  const allowed = ['media', 'display-capture', 'clipboard-sanitized-write', 'screen-wake-lock', 'speaker-selection'];
   session.defaultSession.setPermissionRequestHandler((contents, permission, done) =>
     done(ours(contents.getURL()) && allowed.includes(permission)));
   session.defaultSession.setPermissionCheckHandler((contents, permission, origin) =>

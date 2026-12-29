@@ -40,7 +40,12 @@ export function launch() {
     `--use-file-for-fake-audio-capture=${fixture('en.wav')}`, '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   ];
   const playwright = createRequire(import.meta.url)('playwright');
-  return playwright[engine].launch(engine === 'chromium' ? { args } : {});
+  const options = {
+    chromium: { args },
+    firefox: { firefoxUserPrefs: { 'media.autoplay.default': 0 } },
+    webkit: {},
+  };
+  return playwright[engine].launch(options[engine]);
 }
 
 export async function newPage(browser, options = {}) {

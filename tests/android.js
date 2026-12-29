@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fakeGemini, heard, micWorks, start, status, talk } from './pill.js';
+import { fakeGemini, heard, listen, micWorks, speakUp, start, status, stop, talk } from './pill.js';
 import { fixture, root } from './harness.js';
 
 const { _android } = createRequire(import.meta.url)('playwright');
@@ -91,14 +91,39 @@ try {
   const uri = sh('content query --uri content://media/external/audio/media --projection _id:_display_name').match(/_id=(\d+), _display_name=note\.wav/)?.[1];
   const data = uri ? `content://media/external/audio/media/${uri}` : 'file:///sdcard/Music/note.wav';
   const player = sh(`cmd package query-activities --brief -a android.intent.action.VIEW -t audio/x-wav -d ${data}`).split('\n').map((l) => l.trim()).find((l) => /^[\w.]+\/[\w.$]+$/.test(l) && !l.startsWith(PKG));
-  if (player) {
-    sh(`am start -a android.intent.action.VIEW -t audio/x-wav -d ${data} -n ${player} --grant-read-uri-permission`);
-    const loud = await until('sound from another app', async () => (await heard(pill)).find((l) => l.loud > 20), 30).catch(() => null);
-    if (loud) await talk(pill);
-    await wait(900);
-    shot('4-hearing-another-app');
-    console.log(loud ? `ok    hears ${player}: ${JSON.stringify(loud)}` : `--    heard nothing from ${player}: ${JSON.stringify(await status(pill))}`);
-  } else console.log('--    this image has no audio player to try');
+  assert.ok(player, 'this image has an app that plays audio');
+  const play = () => sh(`am start -a android.intent.action.VIEW -t audio/x-wav -d ${data} -n ${player} --grant-read-uri-permission`);
+  const hears = (what) => until(what, async () => (await heard(pill)).find((l) => l.loud > 20), 40);
+  play();
+  const loud = await hears('sound from another app').catch(async (err) => {
+    throw new Error(`${err.message} (${player}) ${JSON.stringify([await heard(pill), await status(pill)])}`);
+  });
+  await talk(pill);
+  await wait(900);
+  shot('4-hearing-another-app');
+  console.log(`ok    hears ${player}: ${JSON.stringify(loud)}`);
+
+  // Listening with the original muted: Fala has to hear an app nobody else can.
+  const volume = () => Number(sh('cmd media_session volume --stream 3 --get').match(/volume is (\d+)/)[1]);
+  const normal = volume();
+  assert.ok(normal > 0);
+  await stop(pill);
+  sh('input keyevent KEYCODE_HOME');
+  await wait(2500);
+  await listen(pill);
+  await start(pill, 'system');
+  await until('the original to be muted', () => volume() === 0);
+  play();
+  const muted = await hears('a muted app');
+  console.log(`ok    still hears it with the speaker muted: ${JSON.stringify(muted)}`);
+  await speakUp(pill);
+  const voice = await until('Fala to speak on its own channel', () =>
+    sh('dumpsys audio').split('\n').find((l) => /USAGE_ALARM/.test(l) && /state:started/.test(l)), 20);
+  assert.equal(volume(), 0, 'and only Fala is audible');
+  console.log(`ok    speaks over it: ${voice.trim().slice(0, 150)}`);
+  await stop(pill);
+  await until('the volume to come back', () => volume() === normal);
+  console.log(`ok    gives the speaker back (volume ${normal})`);
 
   // Dragging by the header moves the window.
   const where = () => sh('dumpsys window windows').match(/Fala pill[\s\S]*? frame=\[(-?\d+),(-?\d+)\]/)?.slice(1).map(Number);

@@ -38,6 +38,8 @@ class PillService : Service() {
         main.post { pill?.run("falaPcm('$name','$data')") }
     }
 
+    private val speaker by lazy { Speaker(this) }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
@@ -69,6 +71,7 @@ class PillService : Service() {
         pill = PillWindow(this, Bridge()) {
             system.close()
             mic.close()
+            speaker.giveBack()
             pill?.close()
             floatPill()
         }
@@ -90,14 +93,21 @@ class PillService : Service() {
             }
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        running = true
+    }
+
     override fun onConfigurationChanged(config: Configuration) {
         super.onConfigurationChanged(config)
         pill?.keepOnScreen()
     }
 
     override fun onDestroy() {
+        running = false
         system.close()
         mic.close()
+        speaker.giveBack()
         pill?.close()
         pill = null
         projection?.also { projection = null }?.stop()
@@ -136,6 +146,20 @@ class PillService : Service() {
         @JavascriptInterface
         fun where() = pill?.where() ?: "right high"
 
+        /** Mutes other apps and gives Fala the speaker, or puts things back. */
+        @JavascriptInterface
+        fun takeSpeaker(take: Boolean): Boolean {
+            if (take) return speaker.take()
+            speaker.giveBack()
+            return false
+        }
+
+        @JavascriptInterface
+        fun say(data: String) = speaker.say(Base64.decode(data, Base64.NO_WRAP))
+
+        @JavascriptInterface
+        fun hushVoice() = speaker.hush()
+
         /** Whether any app is playing something, even one that won't let itself be heard. */
         @JavascriptInterface
         fun playing() = getSystemService(AudioManager::class.java).isMusicActive
@@ -173,6 +197,8 @@ class PillService : Service() {
     }
 
     companion object {
+        @Volatile var running = false
+            private set
         const val CONSENT = "consent"
         const val CLOSE = "close"
         const val TAG = "Fala"

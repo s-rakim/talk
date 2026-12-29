@@ -67,6 +67,7 @@ async function open({ key = 'good', reply = PT, ownVoice = false, options, path 
       const msg = JSON.parse(raw);
       if (msg.setup) {
         link.to = msg.setup.generationConfig.translationConfig.targetLanguageCode;
+        link.echo = msg.setup.generationConfig.translationConfig.echoTargetLanguage;
         setTimeout(() => ws.send(JSON.stringify({ setupComplete: {} })), plan.slowConnect ?? 0);
       }
       if (msg.realtimeInput?.audioStreamEnd) {
@@ -105,7 +106,7 @@ async function open({ key = 'good', reply = PT, ownVoice = false, options, path 
 // Plays the part of the Android app: the page asks it to listen, and the test
 // decides what's heard.
 const fakePhone = () => {
-  const phone = (window.phone = { listening: [], busy: false, shape: null, shared: null });
+  const phone = (window.phone = { listening: [], busy: false, shape: null, shared: null, muted: false, said: 0 });
   phone.play = (volume, seconds, from = 'system') => {
     let left = seconds / 0.04;
     const timer = setInterval(() => {
@@ -120,6 +121,9 @@ const fakePhone = () => {
     shape: (json) => (phone.shape = JSON.parse(json)),
     where: () => 'left high',
     playing: () => phone.busy,
+    takeSpeaker: (take) => (phone.muted = take),
+    say: (data) => (phone.said += atob(data).length),
+    hushVoice() {},
     listen: (from) => phone.listening.push(from),
     hush: (from) => (phone.listening = phone.listening.filter((f) => f !== from)),
     share: (name, data) => (phone.shared = { name, size: atob(data).length }),
@@ -415,15 +419,22 @@ await runAll({
     await page.waitForTimeout(600);
     assert.equal(seen.live.length, 1, 'the next note reuses the connection');
 
+    // Listening: the original goes quiet and Fala has the speaker.
     await page.getByLabel('Listen', { exact: true }).click();
+    await page.waitForFunction(() => phone.muted);
+    await page.evaluate(() => phone.play(0.3, 1.5));
+    await page.waitForTimeout(500);
+    const voice = seen.live.at(-1);
+    assert.equal(voice.echo, true, 'nothing goes missing while the original is muted');
     await page.waitForFunction(() => document.querySelector('#panel').hidden);
     const quiet = await page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--level'));
-    en.say({ modelTurn: { parts: [{ inlineData: { data: tone(1).toString('base64') } }] }, outputTranscription: { text: ' See you.' } });
+    voice.say({ modelTurn: { parts: [{ inlineData: { data: tone(1).toString('base64') } }] }, outputTranscription: { text: ' See you.' } });
     await page.waitForTimeout(300);
     assert.equal(await page.locator('#panel').isVisible(), false, 'spoken instead of written');
+    assert.equal(await page.evaluate(() => phone.said), 48000, 'through the phone’s own channel');
     await page.getByRole('button', { name: 'Stop' }).click();
     await page.getByRole('button', { name: 'Start' }).waitFor();
-    assert.deepEqual(await page.evaluate(() => phone.listening), []);
+    assert.deepEqual(await page.evaluate(() => [phone.listening, phone.muted]), [[], false], 'and the volume comes back');
     assert.ok(quiet !== null);
     await page.getByRole('button', { name: 'Shrink the pill' }).click();
     await page.waitForTimeout(300);

@@ -4,7 +4,7 @@ import { audioContext, packVoice, unlock } from './audio.js';
 import { speak, translateNote } from './gemini.js';
 import { joinSentences, shortName } from './languages.js';
 import { Interpreter, listenTo, loudness, openSources } from './live.js';
-import { native, phoneSources } from './native.js';
+import { native, phoneSources, PhoneVoice } from './native.js';
 import { bytesToBase64, concatInt16, encodeWav } from './pcm.js';
 import { Reply } from './reply.js';
 import { settings } from './store.js';
@@ -21,6 +21,7 @@ let mode = settings.pillMode;
 document.documentElement.classList.toggle('solid', !native.blurs());
 document.documentElement.classList.toggle('desktop', !!native.desktop);
 $('system-name').textContent = native.desktop ? 'PC audio' : 'Phone audio';
+$('take-over-name').textContent = native.desktop ? 'Turn other apps down when listening' : 'Mute the original when listening';
 
 /* Window */
 
@@ -122,6 +123,24 @@ function forget() {
   $('captions').replaceChildren();
 }
 
+/* The speaker */
+
+// While translations are being spoken, other apps go quiet so only Fala is
+// heard. Android can mute them. Windows can only turn them down, which it does by
+// itself for anything that counts as a call.
+let holding = false;
+async function speaker(take) {
+  const want = take && settings.takeOver && mode === 'listen' && kind !== 'mic' && !viaMic;
+  if (want === holding) return;
+  if (native.desktop) {
+    await audioContext().setSinkId?.(want ? 'communications' : '').catch((err) => console.warn('Speaker', err.message));
+    holding = want;
+  } else if (native.takeSpeaker) {
+    holding = native.takeSpeaker(want);
+    if (want && !holding) message('With these headphones you’ll hear the original as well.');
+  }
+}
+
 /* Listening */
 
 const QUIET = 0.003;
@@ -142,6 +161,7 @@ async function start() {
   on = true;
   forget();
   paint();
+  await speaker(true);
   if (kind !== 'system') {
     message('Listening…');
     return connect(native.desktop ? await sourcesHere() : phoneSources(kind));
@@ -181,6 +201,7 @@ function hear(slice, loud) {
   const since = now - lastLoud;
   if (since < 1500) {
     if (!session) {
+      if (mode === 'listen') view(null);
       connect({ system: { listen: (cb) => (relay = cb), stop: () => (relay = null) } }).catch(() => {});
       before.forEach((s) => relay?.(s));
       before = [];
@@ -207,6 +228,8 @@ async function connect(sources) {
     theirs: settings.theirs,
     oneWay: !sources.mic,
     aloud: mode === 'listen',
+    takeover: holding && !native.desktop,
+    makeVoice: holding && !native.desktop ? () => new PhoneVoice() : undefined,
     onLevel: level,
     onTurns: show,
     onEnd: (turns, err) => {
@@ -240,6 +263,7 @@ function stop() {
   const open = session;
   session = null;
   open?.stop();
+  speaker(false);
   level(0);
   paint();
 }
@@ -261,6 +285,8 @@ setInterval(() => {
   if (missed < 3) return;
   missed = 0;
   viaMic = { playing: true };
+  // The microphone can only hear what the speaker plays.
+  speaker(false);
   const { mic } = phoneSources('mic');
   mic.listen((slice) => viaMic && hear(slice, viaMic.playing));
   message('This app keeps its sound private, so Fala is using the microphone. Turn the volume up.');
@@ -342,6 +368,12 @@ $('go').onclick = () => {
 };
 $('mode').onchange = (e) => {
   settings.pillMode = mode = e.target.value;
+  if (on && kind !== 'mic') {
+    // Where the voice plays is settled when connecting, so begin again.
+    stop();
+    start();
+    return;
+  }
   session?.setAloud(mode === 'listen');
   if (mode === 'read' && session) show(session.log.pairs());
   else if (on) view(null);
@@ -352,6 +384,8 @@ async function pickSource(to) {
   settings.source = kind = to;
   paint();
 }
+$('take-over').checked = settings.takeOver;
+$('take-over').onchange = (e) => (settings.takeOver = e.target.checked);
 $('source').onchange = (e) => pickSource(e.target.value);
 $('reply').onclick = record;
 $('reply-cancel').onclick = () => {

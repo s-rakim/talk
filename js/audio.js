@@ -140,8 +140,13 @@ export class StreamPlayer {
     this.out.disconnect();
   }
 
+  // Seconds still to be played. Negative once it has gone quiet.
+  get left() {
+    return this.next - this.ctx.currentTime;
+  }
+
   get playing() {
-    return this.next > this.ctx.currentTime;
+    return this.left > 0;
   }
 
   samples() {

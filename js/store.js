@@ -60,6 +60,7 @@ const DEFAULTS = {
   waves: 'green',
   source: 'system',
   pillMode: 'read',
+  takeOver: true,
 };
 
 export const settings = new Proxy({}, {

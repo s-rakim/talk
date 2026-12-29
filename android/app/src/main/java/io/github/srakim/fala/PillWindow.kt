@@ -160,6 +160,8 @@ class PillWindow(private val context: Context, bridge: PillService.Bridge, onLos
 private fun overlay(context: Context, touchable: Boolean): Dialog {
     val dialog = Dialog(context, R.style.Fala_Pill)
     val window: Window = dialog.window!!
+    // Creates the window's root view. Turning on the blur crashes without one.
+    window.decorView
     window.setType(LayoutParams.TYPE_APPLICATION_OVERLAY)
     window.addFlags(LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL)
     if (!touchable) window.addFlags(LayoutParams.FLAG_NOT_TOUCHABLE)

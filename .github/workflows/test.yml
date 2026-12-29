@@ -45,6 +45,12 @@ jobs:
       - run: npm install --no-save $PLAYWRIGHT
         shell: bash
       - run: npx playwright install --with-deps ${{ matrix.engine }}
+      # Firefox won't start audio at all without a sound card.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -q pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink
       - run: npm run test:browser
         timeout-minutes: 8
         env:

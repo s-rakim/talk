@@ -58,6 +58,20 @@ export async function start(pill, kind) {
 }
 export const stop = (pill) => click(pill, 'go');
 
+export const listen = (pill) => pill.evaluate(() => {
+  const radio = document.querySelector('[name=mode][value=listen]');
+  radio.checked = true;
+  radio.dispatchEvent(new Event('change', { bubbles: true }));
+});
+
+// Two seconds of a hum, standing in for the translated voice.
+export const speakUp = (pill) => pill.evaluate(() => {
+  const pcm = new Int16Array(48000).map((_, i) => Math.sin(i / 20) * 6000);
+  let raw = '';
+  for (const b of new Uint8Array(pcm.buffer)) raw += String.fromCharCode(b);
+  window.links.at(-1).say({ serverContent: { modelTurn: { parts: [{ inlineData: { data: btoa(raw) } }] } } });
+});
+
 export const status = (pill) => pill.evaluate(() => ({
   on: document.body.classList.contains('on'),
   view: document.querySelector('#panel').hidden ? null : document.querySelector('#panel').dataset.view,

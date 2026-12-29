@@ -16,8 +16,8 @@ const MOST_QUEUED = 250; // 10 seconds
 // One translation session, always into a single target language. Sound sent
 // while it's still connecting is held and goes out the moment it's ready.
 export class Link {
-  constructor({ key, target, onInput, onOutput, onAudio, onTurnEnd, onDrop }) {
-    Object.assign(this, { key, target, onInput, onOutput, onAudio, onTurnEnd, onDrop });
+  constructor({ key, target, echo = false, onInput, onOutput, onAudio, onTurnEnd, onDrop }) {
+    Object.assign(this, { key, target, echo, onInput, onOutput, onAudio, onTurnEnd, onDrop });
     this.read = pcmReader();
     this.held = [];
   }
@@ -34,7 +34,7 @@ export class Link {
           outputAudioTranscription: {},
           generationConfig: {
             responseModalities: ['AUDIO'],
-            translationConfig: { targetLanguageCode: this.target, echoTargetLanguage: false },
+            translationConfig: { targetLanguageCode: this.target, echoTargetLanguage: this.echo },
           },
         },
       }));
@@ -58,7 +58,7 @@ export class Link {
       };
       ws.onclose = ({ code, reason }) => {
         clearTimeout(late);
-        const err = liveError(code, reason);
+        const err = this.closed ? new Error('Stopped') : liveError(code, reason);
         if (!this.ready) reject(err);
         else if (!this.closed) this.onDrop?.(err);
         this.ready = false;
@@ -159,8 +159,11 @@ const SILENCE = new Int16Array(SLICE);
 export class Interpreter {
   // `oneWay` skips the session that translates your own speech, for audio that
   // only ever carries the other side.
-  constructor({ key, mine, theirs, oneWay, aloud, onTurns, onLevel, onEnd }) {
-    Object.assign(this, { key, aloud, onTurns, onLevel, onEnd });
+  // `takeover` means other apps are muted, so speech that needs no translation is
+  // repeated instead of skipped. `makeVoice` says where translations are played.
+  constructor({ key, mine, theirs, oneWay, aloud, takeover, makeVoice, onTurns, onLevel, onEnd }) {
+    Object.assign(this, { key, aloud, takeover, onTurns, onLevel, onEnd });
+    this.makeVoice = makeVoice ?? (() => new StreamPlayer({ eager: true }));
     this.sides = oneWay ? [mine] : [mine, theirs];
     this.across = { [mine]: theirs, [theirs]: mine };
     this.log = new TurnLog(mine, theirs);
@@ -174,7 +177,7 @@ export class Interpreter {
   // is up, so the first words aren't lost.
   async start(sources) {
     this.sources = sources;
-    for (const to of this.sides) this.voices[to] = new StreamPlayer({ eager: true });
+    for (const to of this.sides) this.voices[to] = this.makeVoice();
     this.timer = setInterval(() => this.log.settle(performance.now()), 400);
     const listening = Object.entries(sources).map(([from, source]) =>
       listenTo(source, (slice) => this.feed(slice, from), () => this.stop()));
@@ -202,6 +205,7 @@ export class Interpreter {
     const link = new Link({
       key: this.key,
       target: to,
+      echo: !!this.takeover && this.sides.length === 1,
       onInput: (text, lang) => {
         this.log.input(to, text, lang);
         this.onTurns(this.log.pairs());
@@ -260,7 +264,7 @@ export class Interpreter {
   // translate it straight back. It gets silence until the speaker is done.
   give(to, slice) {
     const voice = this.voices[this.across[to]];
-    const echo = this.aloud && voice && voice.next + 0.25 > voice.ctx.currentTime;
+    const echo = this.aloud && voice && voice.left > -0.25;
     this.links[to]?.send(echo ? SILENCE : slice);
   }
 
@@ -269,7 +273,7 @@ export class Interpreter {
     if (on) return;
     for (const to of this.sides) {
       this.voices[to].mute();
-      this.voices[to] = new StreamPlayer({ eager: true });
+      this.voices[to] = this.makeVoice();
     }
   }
 

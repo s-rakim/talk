@@ -53,6 +53,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // In case the phone was left muted by a pill that didn't get to close properly.
+        if (!PillService.running) Speaker(this).giveBack()
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
 
         web = WebView(this)
