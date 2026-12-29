@@ -8,4 +8,8 @@ Fala translates voice notes and conversations both ways, in 78 languages, as peo
 
 You'll need a free [Gemini key](https://aistudio.google.com/apikey) the first time you open it.
 
-**This is an early version.** On a test phone it floats, hears another app with the speaker muted, and speaks over it. It hasn't been tried with WhatsApp itself yet, and live translation hasn't been run against Google's real service.
+**Whose voice you hear:** theirs. Translations keep the voice of whoever is speaking, in both directions, so a reply you record comes out in another language and still sounds like you. If that ever fails, the pill asks before sending a different voice.
+
+**Updating from 1.0.1:** uninstall it first, which clears its notes and key. This version has a permanent signature, so later updates install over it.
+
+**This is an early version.** Translation, live conversation and voices are tested against Google's real service, and the pill on an Android 14 test phone. It hasn't been tried with WhatsApp itself yet.
