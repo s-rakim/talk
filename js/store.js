@@ -57,7 +57,8 @@ const DEFAULTS = {
   autoplay: true,
   ownVoice: true,
   aloud: true,
-  waves: 'mixed',
+  look: 'auto',
+  waves: 'green',
   source: 'system',
 };
 

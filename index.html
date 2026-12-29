@@ -5,14 +5,14 @@
   <title>Fala</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="Voice notes from friends abroad, translated both ways.">
-  <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#cfdad4" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#12272b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#166a6f">
   <meta name="apple-mobile-web-app-title" content="Fala">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch.png">
   <link rel="preload" href="fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="js/theme.js"></script>
+  <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="app.css">
 </head>
 <body data-mode="idle">
@@ -107,9 +107,16 @@
         </div>
       </div>
 
+      <fieldset class="looks">
+        <legend>Appearance</legend>
+        <div class="seg">
+          <label><input type="radio" name="look" value="auto"><span>Auto</span></label>
+          <label><input type="radio" name="look" value="light"><span>Light</span></label>
+          <label><input type="radio" name="look" value="dark"><span>Dark</span></label>
+        </div>
+      </fieldset>
       <fieldset class="waves">
-        <legend>Wave colours</legend>
-        <label><input type="radio" name="waves" value="mixed"><i style="--s: conic-gradient(#166a6f 0 33%, #215da7 0 67%, #907cc7 0)"></i>All</label>
+        <legend>Wave colour</legend>
         <label><input type="radio" name="waves" value="green"><i style="--s: #166a6f"></i>Green</label>
         <label><input type="radio" name="waves" value="blue"><i style="--s: #215da7"></i>Blue</label>
         <label><input type="radio" name="waves" value="lilac"><i style="--s: #907cc7"></i>Lilac</label>

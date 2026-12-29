@@ -17,12 +17,11 @@ const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><u
 
 let glass = null;
 try {
-  glass = new Glass($('promenade'), settings.waves);
+  glass = new Glass($('promenade'));
 } catch (err) {
   console.warn(err);
   document.documentElement.classList.add('no-webgl');
 }
-document.documentElement.dataset.waves = settings.waves;
 const setLevel = (v) => {
   glass?.setLevel(v);
   document.body.style.setProperty('--level', v.toFixed(3));
@@ -568,7 +567,8 @@ function newStream(view, aloud) {
 
 function tellNow(note, decoded, target) {
   const stop = new AbortController();
-  const signal = AbortSignal.any([stop.signal, note.abort.signal]);
+  const { signal } = stop;
+  note.abort.signal.addEventListener('abort', () => stop.abort());
   const stream = newStream(views.get(note.id), true);
   const told = retell({ key: settings.key, samples: toPcm(decoded.samples), target, signal, onChunk: (c) => stream.push(c) })
     .then(() => true, (err) => {
@@ -815,7 +815,7 @@ function openSettings(why = '', error = '') {
   $('key-error').textContent = error;
   for (const id of ['voiceIn', 'voiceOut']) $(id).value = settings[id];
   for (const id of ['autoplay', 'ownVoice']) $(id).checked = settings[id];
-  document.querySelector(`[name=waves][value=${settings.waves}]`).checked = true;
+  for (const name of ['look', 'waves']) document.querySelector(`[name=${name}][value=${settings[name]}]`).checked = true;
   if (!$('settings').open) $('settings').showModal();
   if (why) toast(why);
   if (!settings.key || error) $('key').focus();
@@ -892,11 +892,11 @@ $('live-aloud').onclick = () => {
   live?.setAloud(settings.aloud);
   paintAloud();
 };
-// Colours change as you tap them, no need to save.
-for (const radio of document.querySelectorAll('[name=waves]')) {
+// Looks change as you tap them, no need to save.
+for (const radio of document.querySelectorAll('[name=look], [name=waves]')) {
   radio.onchange = () => {
-    settings.waves = document.documentElement.dataset.waves = radio.value;
-    glass?.setColour(radio.value);
+    settings[radio.name] = radio.value;
+    window.applyTheme();
   };
 }
 $('open-settings').onclick = () => openSettings();

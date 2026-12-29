@@ -354,6 +354,28 @@ await runAll({
     await close();
   },
 
+  async 'looks: dark mode and wave colours apply at once and stick'() {
+    const { page, close } = await open({ options: { colorScheme: 'light' } });
+    const now = () => page.evaluate(() => {
+      const { classList, dataset } = document.documentElement;
+      const rgb = getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number);
+      return { dark: classList.contains('dark'), waves: dataset.waves, ground: Math.max(...rgb) };
+    });
+    assert.deepEqual(await now(), { dark: false, waves: 'green', ground: 236 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForFunction(() => document.documentElement.classList.contains('dark')); // auto follows the device
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByLabel('Light', { exact: true }).check({ force: true });
+    assert.equal((await now()).dark, false, 'light wins over a dark device');
+    await page.getByLabel('Dark', { exact: true }).check({ force: true });
+    await page.getByLabel('Lilac').check({ force: true });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.reload();
+    const after = await now();
+    assert.ok(after.dark && after.waves === 'lilac' && after.ground < 60, JSON.stringify(after));
+    await close();
+  },
+
   async 'fits small and large screens'() {
     for (const [width, height, colorScheme] of [[320, 568, 'dark'], [390, 844, 'dark'], [1280, 800, 'light']]) {
       const { page, shot, addNote, close } = await open({ options: { viewport: { width, height }, colorScheme, deviceScaleFactor: 1 } });

@@ -184,6 +184,15 @@ class MainActivity : ComponentActivity() {
             passOnShared()
         }
 
+        /** Keeps the clock and battery readable when the app's look differs from the phone's. */
+        @JavascriptInterface
+        fun look(look: String, dark: Boolean) = runOnUiThread {
+            WindowCompat.getInsetsController(window, web).run {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+
         @JavascriptInterface
         fun copy(text: String) = runOnUiThread {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Fala", text))

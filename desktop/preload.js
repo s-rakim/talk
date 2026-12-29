@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('FalaNative', {
   desktop: true,
   ready: nothing,
   copy: tell('copy'),
+  look: tell('look'),
   share: (name, data) => ipcRenderer.invoke('save', name, data),
   floatPill: tell('pill:open'),
   canHearApps: () => process.platform === 'win32',

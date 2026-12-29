@@ -15,7 +15,7 @@ const PAVEMENT = `#version 300 es
 precision highp float;
 uniform vec2 size;
 uniform float scale, phase, swell;
-uniform vec3 stone0, bands[3];
+uniform vec3 stone0, stone1;
 out vec4 color;
 
 vec2 hash(vec2 p) {
@@ -42,10 +42,8 @@ void main() {
   float w = 6.28318 / 340.;
   float bend = sin(at.x * w + phase) * (34. + swell * 30.)
              + sin(at.x * w * 2. - phase * 1.7) * swell * 12.;
-  // One coloured wave, one pale one, with the colours taking turns.
-  float row = (at.y + bend) / 168.;
-  int turn = int(mod(floor(row), 3.));
-  vec3 c = fract(row) < .5 ? bands[turn] : stone0;
+  float band = sin((at.y + bend) * 6.28318 / 168.);
+  vec3 c = mix(stone0, stone1, step(0., band));
 
   float grain = hash(stone).x - .5;
   c += grain * .055;
@@ -123,25 +121,26 @@ void main() {
   color = vec4(mix(c, bare, smoothstep(-.5, .8, d)), 1.);
 }`;
 
-const THEMES = {
-  light: {
-    stone: [0.925, 0.914, 0.875],
-    green: [0.086, 0.412, 0.435], blue: [0.13, 0.365, 0.655], lilac: [0.565, 0.485, 0.78],
-    tint: [0.965, 0.975, 0.965], tintAmount: 0.7, rim: 0.55, shade: 0.3,
+const LIGHT = { pale: [0.925, 0.914, 0.875], tint: [0.965, 0.975, 0.965], tintAmount: 0.7, rim: 0.55, shade: 0.3 };
+const DARK = { tintAmount: 0.62, rim: 0.34, shade: 0.5 };
+const WAVES = {
+  green: {
+    light: { ...LIGHT, wave: [0.086, 0.412, 0.435] },
+    dark: { ...DARK, pale: [0.055, 0.125, 0.137], tint: [0.055, 0.118, 0.129], wave: [0.122, 0.361, 0.376] },
   },
-  dark: {
-    stone: [0.055, 0.125, 0.137],
-    green: [0.122, 0.361, 0.376], blue: [0.125, 0.285, 0.52], lilac: [0.365, 0.305, 0.555],
-    tint: [0.055, 0.118, 0.129], tintAmount: 0.62, rim: 0.34, shade: 0.5,
+  blue: {
+    light: { ...LIGHT, wave: [0.13, 0.365, 0.655] },
+    dark: { ...DARK, pale: [0.05, 0.09, 0.157], tint: [0.05, 0.09, 0.16], wave: [0.125, 0.29, 0.53] },
+  },
+  lilac: {
+    light: { ...LIGHT, wave: [0.565, 0.485, 0.78] },
+    dark: { ...DARK, pale: [0.086, 0.075, 0.149], tint: [0.09, 0.08, 0.16], wave: [0.365, 0.305, 0.565] },
   },
 };
 
-const MIX = ['green', 'blue', 'lilac'];
-
 export class Glass {
-  constructor(canvas, colour) {
+  constructor(canvas) {
     this.canvas = canvas;
-    this.bands = bandsFor(colour);
     const gl = (this.gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'low-power' }));
     if (!gl) throw new Error('No WebGL2');
 
@@ -163,9 +162,8 @@ export class Glass {
     this.phase = 0.6;
     this.until = 0;
 
-    this.dark = matchMedia('(prefers-color-scheme: dark)');
     this.calm = matchMedia('(prefers-reduced-motion: reduce)');
-    this.dark.addEventListener('change', () => this.wake());
+    addEventListener('themechange', () => this.wake());
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       document.documentElement.classList.add('no-webgl');
@@ -192,11 +190,6 @@ export class Glass {
     this.stale = true;
     this.draw();
     this.wake(120);
-  }
-
-  setColour(colour) {
-    this.bands = bandsFor(colour);
-    this.wake();
   }
 
   // The waves only move while there is sound. The rest of the time nothing is
@@ -270,7 +263,8 @@ export class Glass {
   draw(step = null) {
     const { gl } = this;
     if (this.follow(this.still ? null : step)) this.until = Math.max(this.until, performance.now() + 100);
-    const theme = THEMES[this.dark.matches ? 'dark' : 'light'];
+    const { classList, dataset } = document.documentElement;
+    const theme = WAVES[dataset.waves][classList.contains('dark') ? 'dark' : 'light'];
     const size = [this.canvas.width, this.canvas.height];
     gl.viewport(0, 0, ...size);
 
@@ -282,8 +276,8 @@ export class Glass {
       gl.uniform1f(u('scale'), this.scale);
       gl.uniform1f(u('phase'), this.phase);
       gl.uniform1f(u('swell'), this.swell);
-      gl.uniform3f(u('stone0'), ...theme.stone);
-      gl.uniform3fv(u('bands'), this.bands.flatMap((name) => theme[name]));
+      gl.uniform3f(u('stone0'), ...theme.pale);
+      gl.uniform3f(u('stone1'), ...theme.wave);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
       gl.generateMipmap(gl.TEXTURE_2D);
@@ -314,8 +308,6 @@ export class Glass {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }
-
-const bandsFor = (colour) => (MIX.includes(colour) ? [colour, colour, colour] : MIX);
 
 function program(gl, frag) {
   const id = gl.createProgram();

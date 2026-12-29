@@ -21,7 +21,7 @@
       {
         "from": "..",
         "to": "web",
-        "filter": ["index.html", "app.css", "pill.html", "pill.css", "js/**", "fonts/**", "vendor/**", "icons/**"]
+        "filter": ["index.html", "app.css", "theme.css", "pill.html", "pill.css", "js/**", "fonts/**", "vendor/**", "icons/**"]
       }
     ],
     "electronLanguages": ["en-US"],

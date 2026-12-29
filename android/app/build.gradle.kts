@@ -7,7 +7,7 @@ plugins {
 val web = layout.buildDirectory.dir("web")
 val copyWeb by tasks.registering(Sync::class) {
     from(rootDir.parentFile) {
-        include("index.html", "app.css", "pill.html", "pill.css", "js/**", "fonts/**", "vendor/**", "icons/**")
+        include("index.html", "app.css", "theme.css", "pill.html", "pill.css", "js/**", "fonts/**", "vendor/**", "icons/**")
     }
     into(web)
 }

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, net, protocol, screen, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, nativeTheme, net, protocol, screen, session, shell } = require('electron');
 const { writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -81,6 +81,10 @@ on('pill:open', () => {
 });
 on('pill:close', () => pill?.close());
 on('home:open', openHome);
+on('look', (look) => {
+  const source = ['light', 'dark'].includes(look) ? look : 'system';
+  if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
+});
 on('copy', (text) => clipboard.writeText(String(text)));
 on('pill:size', (width, height) => {
   if (!pill || !(width > 0 && height > 0)) return;

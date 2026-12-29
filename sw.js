@@ -1,7 +1,7 @@
 const SHELL = 'fala-shell';
 const FILES = [
-  './', 'app.css', 'manifest.webmanifest', 'fonts/gabarito.woff2', 'fonts/gabarito-ext.woff2', 'vendor/lame.js', 'icons/icon.svg',
-  ...['app', 'audio', 'gemini', 'glass', 'languages', 'live', 'mic-worklet', 'native', 'parse', 'pcm', 'store', 'turns'].map((f) => `js/${f}.js`),
+  './', 'app.css', 'theme.css', 'manifest.webmanifest', 'fonts/gabarito.woff2', 'fonts/gabarito-ext.woff2', 'vendor/lame.js', 'icons/icon.svg',
+  ...['app', 'audio', 'gemini', 'glass', 'languages', 'live', 'mic-worklet', 'native', 'parse', 'pcm', 'store', 'theme', 'turns'].map((f) => `js/${f}.js`),
 ];
 
 self.addEventListener('install', (e) => {

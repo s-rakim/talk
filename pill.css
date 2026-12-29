@@ -1,17 +1,11 @@
 @font-face { font-family: Gabarito; src: url(fonts/gabarito.woff2) format('woff2'); font-weight: 400 900; }
 @font-face { font-family: Gabarito; src: url(fonts/gabarito-ext.woff2) format('woff2'); font-weight: 400 900; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20AB; }
 
-:root {
-  color-scheme: light dark;
-  --ink: light-dark(#10201f, #eef4f1);
-  --ink-2: light-dark(#334544, #bccdca);
-  --tint: light-dark(rgb(244 248 246 / .66), rgb(13 32 36 / .62));
-  --rim: light-dark(rgb(255 255 255 / .95), rgb(255 255 255 / .34));
-  --low: light-dark(rgb(12 90 96 / .22), rgb(120 210 205 / .16));
-  --well: light-dark(rgb(16 32 31 / .08), rgb(238 244 241 / .12));
-}
+:root { --tint: rgb(var(--day) / .66); --rim: rgb(255 255 255 / .95); --low: rgb(12 90 96 / .22); --edge: rgb(255 255 255 / .5); --chosen: #fff; }
+.dark { --tint: rgb(var(--night) / .62); --rim: rgb(255 255 255 / .34); --low: rgb(150 210 225 / .16); --edge: rgb(255 255 255 / .13); --chosen: rgb(255 255 255 / .16); }
 /* Phones that can't blur behind a window get a more solid pill. */
-.solid { --tint: light-dark(rgb(244 248 246 / .95), rgb(13 32 36 / .94)); }
+.solid { --tint: rgb(var(--day) / .95); }
+.dark.solid { --tint: rgb(var(--night) / .95); }
 
 * { box-sizing: border-box; margin: 0; }
 html, body { background: transparent; overflow: hidden; }
@@ -25,7 +19,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 #pill {
   border-radius: 30px;
   background: linear-gradient(rgb(255 255 255 / .16), rgb(255 255 255 / 0) 40%), var(--tint);
-  box-shadow: inset 0 1.5px 1px var(--rim), inset 0 0 0 1px light-dark(rgb(255 255 255 / .5), rgb(255 255 255 / .13)), inset 0 -10px 14px -10px var(--low), inset 7px 0 10px -9px var(--low), inset -7px 0 10px -9px var(--low);
+  box-shadow: inset 0 1.5px 1px var(--rim), inset 0 0 0 1px var(--edge), inset 0 -10px 14px -10px var(--low), inset 7px 0 10px -9px var(--low), inset -7px 0 10px -9px var(--low);
   padding: 6px;
 }
 #pill[data-size=small] { width: 172px; }
@@ -47,8 +41,8 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 #source label { position: relative; flex: 1 1 auto; }
 #source input { position: absolute; inset: 0; margin: 0; opacity: 0; }
 #source span { display: grid; place-items: center; min-height: 38px; padding: 0 8px; border-radius: 17px; font-size: 14px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
-#source :checked + span { background: light-dark(#fff, #2b4a4e); color: var(--ink); box-shadow: 0 1px 3px rgb(4 30 33 / .22); }
-#source :focus-visible + span { outline: 3px solid light-dark(#0b4a50, #ffd36b); }
+#source :checked + span { background: var(--chosen); color: var(--ink); box-shadow: 0 1px 3px rgb(4 30 33 / .22); }
+#source :focus-visible + span { outline: 3px solid var(--ring); }
 [data-size=small] #source { display: none; }
 #captions { max-height: 216px; overflow-y: auto; overscroll-behavior: contain; padding: 6px 12px 10px; display: grid; gap: 12px; user-select: text; }
 #captions p { font-size: 18px; line-height: 1.36; overflow-wrap: anywhere; }

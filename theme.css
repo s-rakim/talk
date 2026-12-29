@@ -1,0 +1,80 @@
+/* Colours for the app and the pill. js/theme.js puts "dark" and the wave colour
+   on <html>. Plain variables rather than light-dark(), which older phones lack. */
+:root {
+  color-scheme: light;
+  --ink: #10201f;
+  --ink-2: #3a4d4c;
+  --ink-3: #51625f;
+  --day: 247 249 246;
+  --ground: #ece9df;
+  --sheet: rgb(var(--day) / .84);
+  --sheet-solid: rgb(var(--day));
+  --sheet-ink: #10201f;
+  --dialog: rgb(var(--day) / .94);
+  --hair: rgb(16 32 31 / .14);
+  --well: rgb(16 32 31 / .07);
+  --shine: rgb(255 255 255 / .85);
+  --edge: rgb(255 255 255 / .4);
+  --on-ink: #f6f8f5;
+  --field: #fff;
+  --field-line: #7b8b88;
+  --off: #7b8b88;
+  --flip: #10201f;
+  --flip-ink: #eef4f1;
+  --flip-act: #ffc02e;
+  --annatto: #b8321c;
+  --annatto-solid: #c2371f;
+  --ipe: #ffc02e;
+  --ipe-ink: #2a1c00;
+
+  --accent: #0f6469;
+  --ring: #0b4a50;
+  --mine: 9 66 71;
+  --mine-ink: #f2faf7;
+  --mine-ink-2: #c3dedb;
+  --mine-hair: rgb(255 255 255 / .22);
+  --mine-well: rgb(255 255 255 / .13);
+  --mine-shine: rgb(255 255 255 / .32);
+  --mine-bad: #ffb5a3;
+  --mine-ring: #ffd36b;
+}
+[data-waves=blue] { --accent: #215da7; --ring: #173f75; --mine: 17 55 110; --mine-ink: #f2f7fd; --mine-ink-2: #c4d8ef; }
+[data-waves=lilac] { --accent: #6d59ae; --ring: #4a3a80; --mine: 74 58 128; --mine-ink: #f7f4fd; --mine-ink-2: #d8cff0; }
+
+.dark {
+  color-scheme: dark;
+  --ink: #eef4f1;
+  --ink-2: #b9cac7;
+  --ink-3: #96aba8;
+  --night: 17 36 40;
+  --ground: #0e2023;
+  --sheet: rgb(var(--night) / .8);
+  --sheet-solid: rgb(var(--night));
+  --sheet-ink: #eef4f1;
+  --dialog: rgb(var(--night) / .94);
+  --hair: rgb(238 244 241 / .16);
+  --well: rgb(238 244 241 / .09);
+  --shine: rgb(255 255 255 / .22);
+  --edge: rgb(255 255 255 / .09);
+  --on-ink: #10201f;
+  --field: rgb(0 0 0 / .32);
+  --field-line: #7f9491;
+  --off: #56706d;
+  --flip: #eef4f1;
+  --flip-ink: #10201f;
+  --flip-act: #8a5200;
+  --annatto: #ff8a70;
+
+  --accent: #35a199;
+  --ring: #ffd36b;
+  --mine: 148 214 205;
+  --mine-ink: #082124;
+  --mine-ink-2: #21484a;
+  --mine-hair: rgb(8 33 36 / .22);
+  --mine-well: rgb(8 33 36 / .1);
+  --mine-shine: rgb(255 255 255 / .6);
+  --mine-bad: #8c1f0c;
+  --mine-ring: #082124;
+}
+.dark[data-waves=blue] { --night: 16 30 54; --ground: #0d1728; --ink-2: #b7c6da; --ink-3: #97a9c2; --field-line: #7f93ad; --off: #566a87; --accent: #4f8fe0; --mine: 158 198 246; --mine-ink: #0a1d38; --mine-ink-2: #25446d; }
+.dark[data-waves=lilac] { --night: 31 27 55; --ground: #161326; --ink-2: #c6bfdc; --ink-3: #aaa1c6; --field-line: #9086ad; --off: #6a6088; --accent: #917bdb; --mine: 205 192 243; --mine-ink: #20163f; --mine-ink-2: #45386f; }
