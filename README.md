@@ -46,7 +46,7 @@ npm test
 npm install --no-save playwright && npm run test:browser
 ```
 
-GitHub Actions runs these in Safari's engine, Chrome and Firefox, tries the APK on an emulator and drives the Windows app. Changing `VERSION` publishes both apps to Releases. Add a `GEMINI_API_KEY` repository secret and it also checks the real service.
+GitHub Actions runs these in Safari's engine, Chrome and Firefox, tries the APK on an emulator and drives the Windows app. Changing `VERSION` publishes both apps to Releases. With a `GEMINI_API_KEY` repository secret it also checks the real service, voices included.
 
 ## Releasing
 
