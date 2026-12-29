@@ -1,10 +1,12 @@
 name: Release
 
-# Push a tag like v1.0.0 to publish. An app is only included if its own tests
-# passed, and the notes say so when one is missing.
+# Change VERSION to publish. The Android app has to pass its tests to be
+# included. The Windows app is included either way, and the notes say when its
+# tests didn't pass.
 on:
   push:
-    tags: ['v*']
+    branches: [main, fala-app]
+    paths: [VERSION]
 
 permissions:
   contents: read
@@ -24,14 +26,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: app-*, merge-multiple: true, path: out }
-      - run: |
-          cd out
-          ls *.apk *.exe 2>/dev/null | tee ../files.txt
-          test -s ../files.txt || { echo "Neither app passed its tests, so there is nothing to publish."; exit 1; }
-          cd ..
-          grep -q '\.apk$' files.txt || printf '\n**Not included:** the Android app. Its tests did not pass for this version.\n' >> .github/release-notes.md
-          grep -q '\.exe$' files.txt || printf '\n**Not included:** the Windows app. Its tests did not pass for this version.\n' >> .github/release-notes.md
-          (cd out && sha256sum * > SHA256.txt)
-          gh release create "$GITHUB_REF_NAME" out/* --title "Fala ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
+      - uses: actions/download-artifact@v4
+        with: { pattern: passed-*, merge-multiple: true, path: passed }
+      - run: bash .github/publish.sh
         env:
           GH_TOKEN: ${{ github.token }}

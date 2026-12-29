@@ -74,6 +74,9 @@ jobs:
         working-directory: desktop
       - run: npm run dist
         working-directory: desktop
+      # Kept even if a test below fails. A release says so when that happens.
+      - uses: actions/upload-artifact@v4
+        with: { name: app-windows, path: desktop/dist/*.exe }
       - run: npm install --no-save $PLAYWRIGHT
       - run: node tests/desktop.js
         env:
@@ -81,5 +84,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots Windows, path: tests/shots, if-no-files-found: ignore }
+      - run: mkdir -p passed && date > passed/windows.txt
       - uses: actions/upload-artifact@v4
-        with: { name: app-windows, path: desktop/dist/*.exe }
+        with: { name: passed-windows, path: passed }
