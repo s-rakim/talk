@@ -1,0 +1,322 @@
+// Drives the real app against a stand-in for Gemini that speaks the documented
+// wire formats. BROWSER=webkit or firefox picks another engine, and an argument
+// runs just the scenarios whose name contains it.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { engine, fixture, launch, newPage, runAll, serve } from './harness.js';
+
+const NOTE = fixture('pt.ogg');
+const PT = `L|pt\nO|E aí, mano, beleza?\nT|Hey man, how's it going?\nO|Cara, tu não vai acreditar no que aconteceu ontem.\nT|Bro, you won't believe what happened yesterday.\nO|O busão quebrou no meio da Avenida Paulista, um perrengue danado.\nT|The bus broke down right in the middle of Avenida Paulista, total nightmare.\nO|Mas ó, sábado o churrasco é lá em casa, umas 3 da tarde.\nT|But hey, Saturday the barbecue's at my place, around 3.\nN|busão|slang for the bus\nN|perrengue|a stressful mess you have to push through`;
+const EN = `L|en\nO|That sounds great, I'll be there at three.\nT|Show, mano! Chego aí às três.\nO|Can I bring my sister?\nT|Posso levar minha irmã?`;
+const JA = `L|ja\nO|元気？\nT|How are you?\nO|明日来る？\nT|Coming tomorrow?`;
+
+const tone = (seconds) => {
+  const pcm = new Int16Array(24000 * seconds);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = Math.sin(i / 14) * 9000 * Math.abs(Math.sin(i / 5200));
+  return Buffer.from(pcm.buffer);
+};
+const sse = (events) => events.map((e) => `data: ${JSON.stringify(e)}\r\n\r\n`).join('');
+
+const site = await serve();
+const browser = await launch();
+
+async function open({ key = 'good', reply = PT, options } = {}) {
+  const tab = await newPage(browser, options);
+  const { page } = tab;
+  const seen = { reads: [], speaks: [], live: [] };
+  const plan = { reply, failModels: [], ttsFails: false, keyBad: false };
+
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const url = req.url();
+    const reject = (status, message) => route.fulfill({ status, headers, json: { error: { code: status, message } } });
+    if (plan.keyBad) return reject(400, 'API key not valid. Please pass a valid API key.');
+    if (url.includes('/models?')) return route.fulfill({ headers, json: { models: [] } });
+    const body = req.postDataJSON();
+    const events = { ...headers, 'content-type': 'text/event-stream' };
+    if (url.includes(':streamGenerateContent')) {
+      const model = url.match(/models\/([^:]+)/)[1];
+      seen.reads.push({
+        model, key: req.headers()['x-goog-api-key'], prompt: body.systemInstruction.parts[0].text,
+        ...body.contents[0].parts[0].inlineData,
+      });
+      if (plan.failModels.includes(model)) return reject(429, 'Quota exceeded');
+      const parts = plan.reply.match(/[\s\S]{1,23}/g).map((text) => ({ candidates: [{ content: { parts: [{ text }] } }] }));
+      return route.fulfill({ headers: events, body: sse(parts) });
+    }
+    if (url.endsWith('/interactions')) {
+      seen.speaks.push(body);
+      if (plan.ttsFails) return reject(429, 'Quota exceeded');
+      const pcm = tone(2);
+      const deltas = [];
+      for (let i = 0; i < pcm.length; i += 9601) {
+        deltas.push({ event_type: 'step.delta', index: 0, delta: { type: 'audio', data: pcm.subarray(i, i + 9601).toString('base64') } });
+      }
+      return route.fulfill({ headers: events, body: sse([{ event_type: 'interaction.created' }, ...deltas, { event_type: 'interaction.completed' }]) });
+    }
+    return reject(404, 'nope');
+  });
+
+  await page.routeWebSocket(/BidiGenerateContent/, (ws) => {
+    const link = { chunks: 0, silent: 0, ws };
+    seen.live.push(link);
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(raw);
+      if (msg.setup) {
+        link.to = msg.setup.generationConfig.translationConfig.targetLanguageCode;
+        ws.send(JSON.stringify({ setupComplete: {} }));
+      }
+      if (msg.realtimeInput?.audio) {
+        const pcm = Buffer.from(msg.realtimeInput.audio.data, 'base64');
+        link.badSize ||= pcm.length !== 3200;
+        link.chunks++;
+        if (pcm.every((b) => b === 0)) link.silent++;
+      }
+    });
+    link.say = (content) => ws.send(JSON.stringify({ serverContent: content }));
+  });
+
+  if (key) await page.addInitScript((k) => localStorage.setItem('fala.key', JSON.stringify(k)), key);
+  await page.goto(site.home);
+  await page.waitForFunction(() => document.querySelector('#theirs-short').textContent);
+  const addNote = () => page.setInputFiles('#file', NOTE);
+  const close = async () => {
+    assert.deepEqual(tab.errors, []);
+    await tab.context.close();
+  };
+  return { ...tab, seen, plan, addNote, close };
+}
+
+const ready = (page) => page.waitForFunction(() => document.querySelector('.tool.main')?.disabled === false);
+
+await runAll({
+  async 'first run: rejects a bad key, then translates the note picked before it'() {
+    const { page, seen, plan, shot, addNote, close } = await open({ key: '' });
+    await page.getByRole('button', { name: 'Connect Gemini' }).waitFor();
+    await page.waitForTimeout(600);
+    await shot('1-empty');
+    await addNote();
+    await page.locator('#settings[open]').waitFor();
+    plan.keyBad = true;
+    await page.getByLabel('Gemini API key').fill('bad');
+    await page.getByRole('button', { name: 'Save settings' }).click();
+    await page.getByText('Google didn’t accept that key').waitFor();
+    await shot('2-settings');
+    plan.keyBad = false;
+    plan.failModels = ['gemini-helium'];
+    await page.getByLabel('Gemini API key').fill('good');
+    await page.getByRole('button', { name: 'Save settings' }).click();
+    await page.getByText('total nightmare').waitFor();
+    assert.deepEqual(seen.reads.map((r) => r.model), ['gemini-helium', 'gemini-3.8-flash'], 'falls back when a model is out of quota');
+    assert.equal(seen.reads[1].key, 'good');
+    assert.equal(seen.reads[1].mimeType, 'audio/ogg');
+    assert.equal(seen.reads[1].data, readFileSync(NOTE).toString('base64'), 'WhatsApp audio goes up untouched');
+    await close();
+  },
+
+  async 'a note is read out as it arrives and can be replayed'() {
+    const { page, seen, shot, addNote, close } = await open();
+    await page.locator('h1').click();
+    await page.evaluate(() => document.querySelector('#add').addEventListener('click', (e) => e.preventDefault()));
+    const picking = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Add note' }).click();
+    await (await picking).setFiles(NOTE);
+    await page.locator('.note .play[aria-label=Pause]').waitFor();
+    await shot('3-playing');
+    assert.equal(seen.speaks[0].store, false);
+    assert.match(seen.speaks[0].input[0].content[0].text, /^Hey man/);
+    await page.locator('.note .play[aria-label=Play]').waitFor();
+    await page.waitForFunction(() => !document.querySelector('.wave input').disabled);
+    await page.locator('.note .play').click();
+    await page.waitForFunction(() => document.querySelector('#out').currentTime > 0.3);
+    await page.locator('.note .play').click();
+    await page.getByText('Portuguese transcript').click();
+    await page.getByText('slang for the bus').waitFor();
+    await addNote();
+    await page.waitForFunction(() => document.querySelectorAll('.note').length === 2);
+    await close();
+  },
+
+  async 'a spoken reply becomes a Portuguese MP3 to send'() {
+    const { page, seen, shot, close } = await open({ reply: EN });
+    await page.getByRole('button', { name: 'Record a message' }).click();
+    await page.waitForTimeout(1500);
+    await shot('4-recording');
+    await page.getByRole('button', { name: 'Translate' }).click();
+    await page.getByText('Chego aí às três').waitFor();
+    assert.equal(seen.reads[0].mimeType, 'audio/wav');
+    assert.match(seen.reads[0].prompt, /If it is English, translate it into Portuguese \(Brazil\)/);
+    await ready(page);
+    assert.equal(seen.speaks[0].generation_config.speech_config[0].voice, 'Puck');
+    assert.equal(await page.locator('.play[aria-label=Pause]').count(), 0, 'replies are not read out unasked');
+    await page.evaluate(() => {
+      navigator.canShare = () => true;
+      navigator.share = async ({ files }) => {
+        const b = new Uint8Array(await files[0].arrayBuffer());
+        window.shared = { type: files[0].type, size: b.length, first: b[0] };
+      };
+    });
+    await page.getByRole('button', { name: 'Send' }).click();
+    const shared = await (await page.waitForFunction(() => window.shared)).jsonValue();
+    assert.equal(shared.type, 'audio/mpeg');
+    assert.equal(shared.first, 0xff);
+    assert.ok(shared.size > 12000, `mp3 is ${shared.size} bytes`);
+    await shot('5-reply');
+    await close();
+  },
+
+  async 'any language: detects it, follows it for replies, and swaps'() {
+    const { page, seen, plan, shot, addNote, close } = await open({ reply: JA });
+    const pill = page.locator('#open-languages');
+    assert.equal(await pill.getAttribute('aria-label'), 'Languages: English and Portuguese');
+    await addNote();
+    await page.getByText('Japanese to English').waitFor();
+    await page.getByText('Your replies now go out in Japanese').waitFor();
+    assert.equal(await pill.getAttribute('aria-label'), 'Languages: English and Japanese');
+    await page.getByText('Japanese transcript').click();
+    await page.getByText('元気？明日来る？').waitFor();
+    await page.getByRole('button', { name: 'Keep Portuguese' }).click();
+    assert.equal(await pill.getAttribute('aria-label'), 'Languages: English and Portuguese');
+
+    await pill.click();
+    await page.getByLabel('Your friend speaks').selectOption('ar');
+    await page.waitForTimeout(400);
+    await shot('6-languages');
+    await page.getByRole('button', { name: 'Swap languages' }).click();
+    assert.equal(await page.getByLabel('You speak').inputValue(), 'ar');
+    await page.getByLabel('You speak').selectOption('en');
+    assert.equal(await page.getByLabel('Your friend speaks').inputValue(), 'ar', 'picking the other side’s language swaps them');
+    await page.getByRole('button', { name: 'Close languages' }).click();
+
+    plan.reply = 'L|en\nO|See you soon.\nT|أراك قريبا.';
+    await addNote();
+    await page.getByText('English to Arabic').waitFor();
+    assert.match(seen.reads.at(-1).prompt, /If it is English, translate it into Arabic/);
+    assert.equal(await page.locator('.mine .said').evaluate((el) => getComputedStyle(el).direction), 'rtl');
+    await close();
+  },
+
+  async 'live: interprets both ways without echoing itself'() {
+    const { page, seen, shot, close } = await open();
+    await page.getByRole('button', { name: 'Go live' }).click();
+    const mic = page.locator('#source[open]').getByRole('button', { name: /Microphone/ });
+    if (await mic.waitFor({ timeout: 1500 }).then(() => true, () => false)) await mic.click();
+    await page.getByText('Listening for English and Portuguese').waitFor();
+    const [en, pt] = ['en', 'pt-BR'].map((to) => seen.live.find((l) => l.to === to));
+    await page.waitForTimeout(800);
+    assert.ok(en.chunks > 2 && pt.chunks > 2, `both sessions hear the microphone (${en.chunks}, ${pt.chunks})`);
+    assert.ok(!en.badSize && !pt.badSize, 'audio goes out in 100 ms slices');
+    const before = pt.silent;
+    const data = tone(1.5).toString('base64');
+    en.say({ inputTranscription: { text: 'Você vem amanhã?', languageCode: 'pt-BR' } });
+    en.say({ outputTranscription: { text: 'Are you coming tomorrow?' }, modelTurn: { parts: [{ inlineData: { data, mimeType: 'audio/pcm;rate=24000' } }] } });
+    await page.getByText('Are you coming tomorrow?').waitFor();
+    await page.waitForTimeout(1100);
+    assert.ok(pt.silent - before >= 5, `the other session gets silence while a translation plays (${pt.silent - before})`);
+    await page.waitForTimeout(1300);
+    const after = pt.silent;
+    pt.say({ inputTranscription: { text: 'Yeah, I’ll be there at three.', languageCode: 'en' } });
+    pt.say({ outputTranscription: { text: 'Sim, chego às três.' } });
+    await page.getByText('Sim, chego às três.').waitFor();
+    await page.waitForTimeout(400);
+    assert.ok(pt.silent - after <= 1, 'and hears the room again afterwards');
+    await shot('7-live');
+
+    const links = seen.live.length;
+    await en.ws.close({ code: 1011, reason: 'blip' });
+    await page.waitForTimeout(700);
+    assert.equal(seen.live.length, links + 1, 'reconnects after a drop');
+    await page.getByRole('button', { name: 'Stop' }).click();
+    await page.getByText('Live conversation', { exact: true }).waitFor();
+    await close();
+  },
+
+  async 'when things go wrong it says so and keeps the text'() {
+    const { page, plan, shot, addNote, close } = await open();
+    plan.ttsFails = true;
+    await page.locator('#empty').click();
+    await page.evaluate(() => new AudioContext().resume());
+    await addNote();
+    await page.getByText('total nightmare').waitFor();
+    plan.reply = 'L|none';
+    await addNote();
+    await page.getByText('No one’s speaking in this recording').waitFor();
+    plan.failModels = ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+    await addNote();
+    await page.getByText('allowance is used up').waitFor();
+    await shot('8-errors');
+    plan.failModels = [];
+    plan.ttsFails = false;
+    plan.reply = EN;
+    await page.getByRole('button', { name: 'Try again' }).last().click();
+    await page.getByText('Chego aí às três').waitFor();
+    await page.setInputFiles('#file', { name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('x') });
+    await page.getByText('Fala only reads audio').waitFor();
+    await close();
+  },
+
+  async 'notes survive a reload, and deleting can be undone'() {
+    const { page, addNote, close } = await open();
+    await addNote();
+    await page.getByText('total nightmare').waitFor();
+    await page.waitForFunction(() => !document.querySelector('.wave input').disabled);
+    await page.waitForTimeout(300);
+    await page.reload();
+    await page.getByText('total nightmare').waitFor();
+    assert.equal(await page.locator('.wave input').isDisabled(), false, 'the audio is kept too');
+    await page.getByRole('button', { name: 'Delete note' }).click();
+    assert.equal(await page.locator('.note').count(), 0);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    assert.equal(await page.locator('.note').count(), 1);
+    await close();
+  },
+
+  async 'fits small and large screens'() {
+    for (const [width, height, colorScheme] of [[320, 568, 'dark'], [390, 844, 'dark'], [1280, 800, 'light']]) {
+      const { page, shot, addNote, close } = await open({ options: { viewport: { width, height }, colorScheme, deviceScaleFactor: 1 } });
+      await addNote();
+      await page.getByText('total nightmare').waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `no sideways scroll at ${width}`);
+      const clipped = await page.evaluate(() => [...document.querySelectorAll('.bar > *, .dock .idle > *')]
+        .filter((el) => { const r = el.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).length);
+      assert.equal(clipped, 0, `controls stay on screen at ${width}`);
+      await shot(`9-${width}`);
+      await close();
+    }
+  },
+
+  // Playwright can only watch service workers in Chromium.
+  ...(engine === 'chromium' && {
+    async 'the Android share sheet hands notes over, even offline'() {
+      const { context, page } = await newPage(browser, { serviceWorkers: 'allow' });
+      await page.goto(site.home);
+      await page.evaluate(() => {
+        localStorage.setItem('fala.key', '"x"');
+        return navigator.serviceWorker.ready;
+      });
+      await page.reload();
+      await context.setOffline(true);
+      await page.evaluate((bytes) => {
+        const form = document.createElement('form');
+        Object.assign(form, { method: 'POST', action: './share', enctype: 'multipart/form-data' });
+        const input = Object.assign(document.createElement('input'), { type: 'file', name: 'audio' });
+        const bag = new DataTransfer();
+        bag.items.add(new File([new Uint8Array(bytes)], 'PTT-20261229-WA0001.opus', { type: 'audio/ogg; codecs=opus' }));
+        input.files = bag.files;
+        form.append(input);
+        document.body.append(form);
+        form.submit();
+      }, [...readFileSync(NOTE)]);
+      await page.waitForURL(site.home);
+      await page.locator('.note').waitFor();
+      await page.getByText('You’re offline').waitFor();
+      await context.close();
+    },
+  }),
+});
+
+await browser.close();
+site.close();

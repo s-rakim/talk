@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fala</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Voice notes from friends abroad, translated both ways.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#cfdad4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#12272b" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-title" content="Fala">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch.png">
+  <link rel="preload" href="fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body data-mode="idle">
+  <svg hidden>
+    <defs>
+      <g id="i-mic"><path d="M12 19v3M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></g>
+      <g id="i-add"><path d="M2 10v3M6 6v11M10 3v18M14 8v7"/><path d="M19 14v6M16 17h6"/></g>
+      <g id="i-live"><path d="M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2"/><circle cx="12" cy="12" r="2"/></g>
+      <g id="i-set"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></g>
+      <g id="i-x"><path d="M18 6 6 18M6 6l12 12"/></g>
+      <g id="i-check"><path d="M20 6 9 17l-5-5"/></g>
+      <g id="i-play"><path d="M7 4.5v15a.8.8 0 0 0 1.2.7l12-7.5a.8.8 0 0 0 0-1.4l-12-7.5a.8.8 0 0 0-1.2.7Z" fill="currentColor"/></g>
+      <g id="i-pause"><path d="M8 5v14M16 5v14" stroke-width="3.5"/></g>
+      <g id="i-stop"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></g>
+      <g id="i-copy"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16a2 2 0 0 1-1-1.7V6a3 3 0 0 1 3-3h8.3A2 2 0 0 1 16 4"/></g>
+      <g id="i-send"><path d="M12 3v13M7 8l5-5 5 5M5 13v5a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3v-5"/></g>
+      <g id="i-trash"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M18.5 6l-.8 13a2 2 0 0 1-2 2H8.300a2 2 0 0 1-2-2L5.500 6M10 11v5M14 11v5"/></g>
+      <g id="i-loud"><path d="M11 5 6.500 9H3v6h3.500L11 19V5ZM15.500 8.500a5 5 0 0 1 0 7M18.500 5.500a9 9 0 0 1 0 13"/></g>
+      <g id="i-quiet"><path d="M11 5 6.500 9H3v6h3.500L11 19V5ZM22 9l-6 6M16 9l6 6"/></g>
+      <g id="i-swap"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></g>
+      <g id="i-tab"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M10 4v5"/></g>
+    </defs>
+  </svg>
+
+  <canvas id="promenade" aria-hidden="true"></canvas>
+
+  <header class="bar">
+    <h1 class="brand" data-glass="brand">Fala</h1>
+    <button class="pair-pill" data-glass="lang" id="open-languages"><span id="mine-short"></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-swap"/></svg><span id="theirs-short"></span></button>
+    <button class="round" data-glass="gear" id="open-settings" aria-label="Settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-set"/></svg></button>
+  </header>
+
+  <main id="scroll">
+    <section id="empty" class="card empty" hidden>
+      <h2 id="empty-title"></h2>
+      <p id="empty-how"></p>
+      <button class="solid" id="empty-go"></button>
+    </section>
+    <div id="thread"></div>
+    <section id="live" class="card live" aria-label="Live translation" hidden>
+      <p id="live-status" role="status"></p>
+      <div id="captions" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <nav class="dock" aria-label="Translate">
+    <div class="row idle">
+      <button class="pill" data-glass="left" id="add"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-add"/></svg>Add note</button>
+      <button class="talk" data-glass="mid" id="talk" aria-label="Record a message"><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg></span></button>
+      <button class="pill" data-glass="right" id="go-live"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-live"/></svg>Go live</button>
+    </div>
+    <div class="row recording" data-glass="mid">
+      <button class="round" id="rec-cancel" aria-label="Discard recording"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+      <div class="meter"><span class="dot"></span><time id="rec-time">0:00</time></div>
+      <button class="solid" id="rec-done"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg>Translate</button>
+    </div>
+    <div class="row living" data-glass="mid">
+      <button class="round" id="live-aloud" aria-pressed="true" aria-label="Speak translations aloud"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-loud"/></svg></button>
+      <div class="meter"><span class="dot"></span><time id="live-time">0:00</time></div>
+      <button class="solid stop" id="live-stop"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-stop"/></svg>Stop</button>
+    </div>
+  </nav>
+
+  <input type="file" id="file" accept="audio/*,.opus,.ogg,.oga,.m4a,.mp3,.wav,.aac,.mp4" multiple hidden>
+  <audio id="out" preload="auto"></audio>
+
+  <dialog id="settings" class="sheet" aria-labelledby="settings-title">
+    <form method="dialog" id="settings-form">
+      <div class="sheet-head">
+        <h2 id="settings-title">Settings</h2>
+        <button class="round" type="button" data-close aria-label="Close settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+
+      <div class="field">
+        <label for="key">Gemini API key</label>
+        <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="key-help key-error">
+        <p class="error" id="key-error" role="alert"></p>
+        <p class="help" id="key-help">Get one free at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. It’s kept in this browser and only sent to Google. On the free plan, Google may use your recordings to improve its products.</p>
+      </div>
+
+      <div class="pair">
+        <div class="field">
+          <label for="voiceIn">Voice you hear</label>
+          <select id="voiceIn"></select>
+        </div>
+        <div class="field">
+          <label for="voiceOut">Voice you send</label>
+          <select id="voiceOut"></select>
+        </div>
+      </div>
+
+      <label class="switch"><span>Play translations as they arrive</span><input type="checkbox" role="switch" id="autoplay"></label>
+      <label class="switch"><span>Keep the speaker’s own voice<small>For notes you receive. Plays at the length of the original.</small></span><input type="checkbox" role="switch" id="ownVoice"></label>
+
+      <div class="sheet-foot">
+        <button class="quiet danger" type="button" id="clear">Delete all notes</button>
+        <button class="solid" id="save">Save settings</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="languages" class="sheet small" aria-labelledby="languages-title">
+    <div class="sheet-head">
+      <h2 id="languages-title">Languages</h2>
+      <button class="round" type="button" data-close aria-label="Close languages"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="between">
+      <div class="field">
+        <label for="mine">You speak</label>
+        <select id="mine"></select>
+      </div>
+      <button class="round" type="button" id="swap" aria-label="Swap languages"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-swap"/></svg></button>
+      <div class="field">
+        <label for="theirs">Your friend speaks</label>
+        <select id="theirs"></select>
+      </div>
+    </div>
+    <p class="help">Fala recognises the language of any note you receive, so you only need to set your friend’s for replies and live conversations.</p>
+  </dialog>
+
+  <dialog id="source" class="sheet small" aria-labelledby="source-title">
+    <div class="sheet-head">
+      <h2 id="source-title">What should Fala listen to?</h2>
+      <button class="round" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <button class="choice" data-source="mic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/></svg><span>Microphone<small>Someone in the room, or a call on speaker</small></span></button>
+    <button class="choice" data-source="tab"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-tab"/></svg><span>Browser tab<small>Voice notes and calls playing in WhatsApp Web</small></span></button>
+  </dialog>
+
+  <dialog id="confirm-clear" class="sheet small" aria-labelledby="clear-title">
+    <h2 id="clear-title">Delete all notes?</h2>
+    <p>Every recording and translation on this device will be gone for good.</p>
+    <div class="sheet-foot">
+      <button class="quiet" type="button" data-close>Cancel</button>
+      <button class="solid stop" type="button" id="clear-yes">Delete all notes</button>
+    </div>
+  </dialog>
+
+  <div id="drop" aria-hidden="true"><p>Drop the voice note</p></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
