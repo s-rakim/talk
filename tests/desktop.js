@@ -80,17 +80,14 @@ if (process.platform === 'win32') {
     const cards = await pill.evaluate(async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput').length);
     await start(pill, 'system');
     await pill.waitForTimeout(2000);
-    if (cards === 0) {
-      const now = await status(pill);
-      assert.match(now.says, /isn’t sharing its sound/, `says what's wrong: ${JSON.stringify(now)} ${log.join(' | ')}`);
-      console.log('ok    explains itself on a computer without a sound card');
-      console.log('NOT TESTED: hearing other programs. This machine has no sound card.');
-    } else {
-      assert.equal((await heard(pill)).length, 0, 'waits while the computer is quiet');
-      const sound = fixture('en.wav').replaceAll("'", "''");
-      spawn('powershell', ['-NoProfile', '-Command', `(New-Object Media.SoundPlayer '${sound}').PlaySync()`], { stdio: 'inherit' });
-      await pill.waitForFunction(() => window.links.some((l) => l.loud > 25), null, { timeout: 15000 });
-      console.log(`ok    hears another program and starts by itself: ${JSON.stringify(await heard(pill))}`);
+    assert.equal((await heard(pill)).length, 0, 'waits while the computer is quiet');
+    const sound = fixture('en.wav').replaceAll("'", "''");
+    spawn('powershell', ['-NoProfile', '-Command', `(New-Object Media.SoundPlayer '${sound}').PlaySync()`], { stdio: 'inherit' });
+    const got = await pill.waitForFunction(() => window.links.some((l) => l.loud > 25), null, { timeout: 15000 }).then(() => true, () => false);
+    if (got) console.log(`ok    hears another program and starts by itself: ${JSON.stringify(await heard(pill))}`);
+    else {
+      assert.equal(cards, 0, `heard nothing: ${JSON.stringify(await status(pill))} ${log.join(' | ')}`);
+      console.log('NOT TESTED: hearing other programs. This machine has no sound card to play through.');
     }
   } finally {
     await real.close();

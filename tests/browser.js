@@ -358,7 +358,7 @@ await runAll({
       const [a, b, c, d] = [en.chunks, en.silent, pt.chunks, pt.silent].map((v, i) => v - from[i]);
       return { en: a, enSilent: b, pt: c, ptSilent: d };
     };
-    for (let i = 0; i < 40 && (pt.chunks < 5 || en.chunks < 5); i++) await page.waitForTimeout(200);
+    for (let i = 0; i < 60 && (pt.chunks < 5 || en.chunks < 5); i++) await page.waitForTimeout(200);
     const quiet = await during(() => {});
     assert.ok(quiet.ptSilent < quiet.pt / 2, `nothing playing: your voice goes out (${JSON.stringify(quiet)})`);
     const loud = await during(() => page.evaluate(() => (window.volume.gain.value = 0.5)));

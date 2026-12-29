@@ -46,7 +46,7 @@ jobs:
         shell: bash
       - run: npx playwright install --with-deps ${{ matrix.engine }}
       # Firefox won't start audio at all without a sound card.
-      - if: runner.os == 'Linux'
+      - if: matrix.engine == 'firefox'
         run: |
           sudo apt-get install -y -q pulseaudio
           pulseaudio --start --exit-idle-time=-1

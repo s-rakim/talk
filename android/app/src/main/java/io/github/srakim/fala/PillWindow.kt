@@ -48,6 +48,9 @@ class PillWindow(private val context: Context, bridge: PillService.Bridge, onLos
     init {
         web.setBackgroundColor(Color.TRANSPARENT)
         web.isVerticalScrollBarEnabled = false
+        web.isHorizontalScrollBarEnabled = false
+        web.settings.setSupportZoom(false)
+        web.settings.loadWithOverviewMode = false
         web.overScrollMode = View.OVER_SCROLL_NEVER
         web.addJavascriptInterface(bridge, "FalaNative")
         web.webChromeClient = object : WebChromeClient() {

@@ -2,7 +2,7 @@
 // hears that app and the microphone, and that shared notes arrive.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fakeGemini, heard, listen, micWorks, speakUp, start, status, stop, talk } from './pill.js';
@@ -25,6 +25,26 @@ const shot = (name) => {
     console.log(`--    no picture of ${name}: ${err.message.split('\n')[0]}`);
   }
 };
+// What a person would actually see at a point of the pill, given in dp from the
+// top left of its window.
+const density = () => Number(sh('wm density').match(/(\d+)\s*$/)[1]) / 160;
+const frame = () => sh('dumpsys window windows').match(/Fala pill[\s\S]*? frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/)?.slice(1).map(Number);
+function seen(x, y) {
+  sh('screencap /sdcard/shot.raw');
+  const file = join(shots, 'raw');
+  adb('pull', '/sdcard/shot.raw', file);
+  const raw = readFileSync(file);
+  const [width, height] = [raw.readUInt32LE(0), raw.readUInt32LE(4)];
+  const head = raw.length - width * height * 4;
+  const [left, top] = frame();
+  const d = density();
+  const at = head + ((top + Math.round(y * d)) * width + left + Math.round(x * d)) * 4;
+  return [...raw.subarray(at, at + 3)];
+}
+const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 45);
+const YELLOW = [255, 192, 46];
+const RED = [194, 55, 31];
+
 async function until(what, test, tries = 40) {
   for (let i = 0; i < tries; i++) {
     const got = await test();
@@ -68,12 +88,15 @@ try {
     return false;
   });
   const pill = await until('the pill page', () => pages().find((p) => p.url().includes('pill.html')));
-  sh('am start -a android.settings.SETTINGS');
+  // Not Settings: Android hides every floating window there.
+  sh('am start -a android.intent.action.VIEW -d content://contacts/people');
   await wait(2500);
   await pill.waitForFunction(() => document.querySelector('#go')?.onclick);
   await pill.evaluate(fakeGemini);
-  shot('2-pill-over-settings');
-  assert.match(sh('dumpsys activity activities | grep -i resumed'), /settings/i, 'another app is in front');
+  shot('2-pill-over-contacts');
+  assert.match(sh('dumpsys activity activities | grep -i resumed'), /contacts/i, 'another app is in front');
+  const button = seen(22, 14);
+  assert.ok(near(button, YELLOW), `the Start button is really on screen (${button})`);
   console.log('ok    floats over another app');
 
   assert.equal(await pill.evaluate(() => FalaNative.canHearApps()), true);
@@ -81,6 +104,7 @@ try {
   await talk(pill);
   await wait(1200);
   shot('3-pill-translating');
+  assert.ok(near(seen(22, 14), RED), `and turned into Stop (${seen(22, 14)})`);
   console.log(`ok    microphone while another app is in front: ${JSON.stringify(await heard(pill))}`);
 
   await start(pill, 'system');
@@ -108,7 +132,7 @@ try {
   const normal = volume();
   assert.ok(normal > 0);
   await stop(pill);
-  sh('input keyevent KEYCODE_HOME');
+  sh('input keyevent KEYCODE_BACK'); // closes the player, so it starts afresh
   await wait(2500);
   await listen(pill);
   await start(pill, 'system');
@@ -125,12 +149,23 @@ try {
   await until('the volume to come back', () => volume() === normal);
   console.log(`ok    gives the speaker back (volume ${normal})`);
 
+  await pill.evaluate(() => document.querySelector('#less').click());
+  await wait(1200);
+  shot('5-small');
+  const [l, t, right, bottom] = frame();
+  const d = density();
+  assert.ok(Math.abs((right - l) / d - 60) < 2 && Math.abs((bottom - t) / d - 60) < 2, `shrinks to a button (${frame()})`);
+  // Yellow all the way around its middle, so it's the whole button and not a slice.
+  for (const [x, y] of [[30, 12], [12, 30], [48, 30], [30, 48]]) assert.ok(near(seen(x, y), YELLOW), `drawn whole (${x},${y}: ${seen(x, y)})`);
+  console.log('ok    shrinks to a round button');
+  await pill.evaluate(() => document.querySelector('#orb').click());
+  await wait(800);
+
   // Dragging by the header moves the window.
-  const where = () => sh('dumpsys window windows').match(/Fala pill[\s\S]*? frame=\[(-?\d+),(-?\d+)\]/)?.slice(1).map(Number);
-  const from = where();
-  sh(`input swipe ${from[0] + 350} ${from[1] + 80} ${from[0] + 350} ${from[1] + 580} 400`);
+  const from = frame();
+  sh(`input swipe ${from[0] + Math.round(128 * d)} ${from[1] + Math.round(30 * d)} ${from[0] + Math.round(128 * d)} ${from[1] + Math.round(230 * d)} 400`);
   await wait(600);
-  assert.ok(where()[1] - from[1] > 300, `drags from ${from} to ${where()}`);
+  assert.ok(frame()[1] - from[1] > 120 * d, `drags from ${from} to ${frame()}`);
   console.log('ok    can be dragged');
 
   await pill.evaluate(() => document.querySelector('#close').click()).catch(() => {});
