@@ -5,15 +5,13 @@ version=$(tr -d '[:space:]' < VERSION)
 notes=$(mktemp)
 cat .github/release-notes.md > "$notes"
 
-apps=$(find out -name '*.apk' -o -name '*.exe')
-if [ -z "$apps" ]; then
-  echo "There is nothing to publish."
-  exit 1
-fi
-if ! grep -q '\.apk$' <<< "$apps"; then
-  printf '\n**Not included:** the Android app. Its tests did not pass for this version.\n' >> "$notes"
-fi
-if grep -q '\.exe$' <<< "$apps" && [ ! -f passed/windows.txt ]; then
+for kind in apk exe; do
+  if [ -z "$(find out -name "*.$kind")" ]; then
+    echo "There is no .$kind, so nothing is published."
+    exit 1
+  fi
+done
+if [ ! -f passed/windows.txt ]; then
   printf '\n**The Windows app is a preview.** It installs, opens and floats, and the microphone works, but its automatic test for hearing other programs did not pass. The test machine has no sound card, so treat PC audio as untested.\n' >> "$notes"
 fi
 (cd out && sha256sum * > SHA256.txt)

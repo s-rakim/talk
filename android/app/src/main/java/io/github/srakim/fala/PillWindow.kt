@@ -143,7 +143,8 @@ class PillWindow(private val context: Context, bridge: PillService.Bridge, onLos
                 fromX = window.attributes.x
                 fromY = window.attributes.y
             }
-            val moved = e.actionMasked == MotionEvent.ACTION_MOVE
+            // Lifting the finger counts too. On a quick flick the last stretch only shows up there.
+            val moved = e.actionMasked == MotionEvent.ACTION_MOVE || e.actionMasked == MotionEvent.ACTION_UP
             if (moved && onPill && !dragging && (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop)) {
                 dragging = true
                 // Lets go of whatever button was under the finger.

@@ -1,8 +1,7 @@
 name: Release
 
-# Change VERSION to publish. The Android app has to pass its tests to be
-# included. The Windows app is included either way, and the notes say when its
-# tests didn't pass.
+# Change VERSION to publish. The Android app has to pass its tests, or nothing
+# goes out. The notes say so when the Windows app's tests didn't pass.
 on:
   push:
     branches: [main, fala-app]

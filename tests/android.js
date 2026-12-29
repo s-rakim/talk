@@ -166,8 +166,9 @@ try {
   // Dragging by the header moves the window.
   const from = frame();
   sh(`input swipe ${from[0] + Math.round(128 * d)} ${from[1] + Math.round(30 * d)} ${from[0] + Math.round(128 * d)} ${from[1] + Math.round(230 * d)} 400`);
-  await wait(600);
-  assert.ok(frame()[1] - from[1] > 120 * d, `drags from ${from} to ${frame()}`);
+  await until('the pill to follow the finger', () => Math.abs(frame()[1] - from[1] - 200 * d) < 12 * d, 20).catch((err) => {
+    throw new Error(`${err.message}: from ${from} to ${frame()}`);
+  });
   console.log('ok    can be dragged');
 
   await pill.evaluate(() => document.querySelector('#close').click()).catch(() => {});

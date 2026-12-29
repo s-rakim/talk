@@ -12,6 +12,8 @@ val copyWeb by tasks.registering(Sync::class) {
     into(web)
 }
 
+val release = rootDir.parentFile.resolve("VERSION").readText().trim()
+
 android {
     namespace = "io.github.srakim.fala"
     compileSdk = 35
@@ -20,8 +22,8 @@ android {
         applicationId = "io.github.srakim.fala"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = release.split(".").fold(0) { sum, part -> sum * 100 + part.toInt() }
+        versionName = release
     }
     signingConfigs {
         // Set these to keep one signature across versions, so updates install in place.
