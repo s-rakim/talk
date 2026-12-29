@@ -187,7 +187,7 @@ details p { color: var(--ink-2); padding-bottom: 8px; text-wrap: pretty; overflo
   padding: 20px 22px 22px;
   border-radius: 32px;
   color: var(--ink);
-  background: light-dark(rgb(247 249 246 / .9), rgb(17 36 40 / .9));
+  background: light-dark(rgb(247 249 246 / .94), rgb(17 36 40 / .94));
   -webkit-backdrop-filter: blur(30px) saturate(1.6);
   backdrop-filter: blur(30px) saturate(1.6);
   box-shadow: inset 0 1px 0 var(--shine), 0 20px 60px rgb(4 30 33 / .4);
@@ -207,7 +207,16 @@ details p { color: var(--ink-2); padding-bottom: 8px; text-wrap: pretty; overflo
 .sheet-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 22px; }
 .field { display: grid; gap: 6px; min-width: 0; }
 .field label { font-weight: 600; font-size: .9375rem; }
-.field input, .field select { width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid light-dark(#7b8b88, #6d8683); border-radius: var(--r-ctl); background: light-dark(#fff, #0c1b1e); }
+.field input, .field select { width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid light-dark(#7b8b88, #6d8683); border-radius: var(--r-ctl); background-color: light-dark(#fff, #0c1b1e); }
+select {
+  appearance: none;
+  text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, #0000 50%, currentColor 50%), linear-gradient(-45deg, #0000 50%, currentColor 50%);
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+  background-position: right 20px center, right 14px center;
+}
+.field select { background-color: light-dark(#fff, #0c1b1e); padding-inline-end: 34px; }
 .help { font-size: .875rem; line-height: 1.45; color: var(--ink-2); }
 .error { color: var(--annatto); font-size: .9375rem; font-weight: 500; }
 .error:empty { display: none; }

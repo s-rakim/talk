@@ -149,6 +149,8 @@ export class Glass {
     this.texture = gl.createTexture();
     this.target = gl.createFramebuffer();
     this.panes = new Map();
+    this.quality = 1;
+    this.slow = 0;
     this.level = 0;
     this.swell = 0;
     this.phase = 0.6;
@@ -168,7 +170,7 @@ export class Glass {
 
   resize() {
     const { gl, canvas } = this;
-    this.scale = Math.min(devicePixelRatio || 1, 2);
+    this.scale = Math.min(devicePixelRatio || 1, 2) * this.quality;
     const w = Math.max(1, Math.round(canvas.clientWidth * this.scale));
     const h = Math.max(1, Math.round(canvas.clientHeight * this.scale));
     canvas.width = w;
@@ -182,7 +184,7 @@ export class Glass {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texture, 0);
     this.stale = true;
     this.draw();
-    this.wake();
+    this.wake(120);
   }
 
   // The waves only move while there is sound. The rest of the time nothing is
@@ -193,16 +195,30 @@ export class Glass {
   }
 
   wake(ms = 500) {
-    this.until = Math.max(this.until, performance.now() + ms);
+    this.until = Math.max(this.until, performance.now() + (this.still ? 0 : ms));
     this.stale = true;
     if (!this.frame && !document.hidden) this.frame = requestAnimationFrame((t) => this.tick(t));
   }
 
+  // Trades sharpness for speed on weak graphics, and parks the waves if even
+  // that is too much.
+  pace(gap) {
+    this.slow = gap > 45 ? this.slow + 1 : Math.max(0, this.slow - 1);
+    if (this.slow < 4) return;
+    this.slow = 0;
+    if (this.quality > 0.5) {
+      this.quality -= 0.25;
+      this.resize();
+    } else this.still = true;
+  }
+
   tick(now) {
     this.frame = 0;
-    const step = Math.min(0.05, (now - (this.last ?? now)) / 1000);
+    const gap = now - (this.last ?? now);
+    const step = Math.min(0.05, gap / 1000);
     this.last = now;
-    if (!this.calm.matches) {
+    this.pace(gap);
+    if (!this.calm.matches && !this.still) {
       const pull = this.level > this.swell ? 9 : 2.2;
       this.swell += (this.level - this.swell) * Math.min(1, step * pull);
       this.phase += step * this.swell * 3.2;
@@ -241,7 +257,7 @@ export class Glass {
 
   draw(step = null) {
     const { gl } = this;
-    if (this.follow(step)) this.until = Math.max(this.until, performance.now() + 100);
+    if (this.follow(this.still ? null : step)) this.until = Math.max(this.until, performance.now() + 100);
     const theme = THEMES[this.dark.matches ? 'dark' : 'light'];
     const size = [this.canvas.width, this.canvas.height];
     gl.viewport(0, 0, ...size);

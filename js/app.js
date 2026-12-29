@@ -598,15 +598,24 @@ async function voiceFor(note, aloud = false, decoded = null) {
 const recorder = new Recorder();
 let recTimer;
 
+function micTrouble(err) {
+  console.warn('Microphone', err.name, err.message);
+  toast(
+    err.name === 'NotAllowedError' ? 'Fala can’t hear you. Allow the microphone for this site in your browser settings.'
+    : err.name === 'NotFoundError' ? 'No microphone found. Plug one in and try again.'
+    : 'Recording didn’t start. Close other apps that use the microphone and try again.',
+  );
+}
+
 async function startRecording() {
   if (!settings.key) return openSettings('Add your key first, then record your message.');
   player.stop();
   await unlock();
   try {
     await recorder.start(setLevel);
-  } catch {
+  } catch (err) {
     recorder.release();
-    return toast('Fala can’t hear you. Allow the microphone for this site in your browser settings.');
+    return micTrouble(err);
   }
   $('rec-time').textContent = '0:00';
   recTimer = setInterval(() => ($('rec-time').textContent = clock(recorder.seconds)), 250);
@@ -644,7 +653,7 @@ async function startLive(kind) {
   try {
     stream = await openSource(kind);
   } catch (err) {
-    if (kind === 'mic') toast('Fala can’t hear you. Allow the microphone for this site in your browser settings.');
+    if (kind === 'mic') micTrouble(err);
     else if (err.name !== 'NotAllowedError') toast(err.message);
     return;
   }
@@ -705,6 +714,7 @@ async function startLive(kind) {
     await session.start(stream);
     if (live === session) $('live-status').textContent = `Listening for ${shortName(settings.mine)} and ${shortName(settings.theirs)}.`;
   } catch (err) {
+    console.warn('Live', err.name, err.message);
     stream.getTracks().forEach((t) => t.stop());
     toast(err.message);
   }

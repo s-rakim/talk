@@ -22,10 +22,30 @@ async function run(mode, work) {
   });
 }
 
-export const saveNote = (note) => run('readwrite', (s) => s.put(note));
+// Safari won't store Blobs in private windows, so recordings go in as raw bytes.
+async function pack(track) {
+  if (!track) return track;
+  const { blob, ...rest } = track;
+  return { ...rest, mime: blob.type, bytes: await blob.arrayBuffer() };
+}
+function unpack(track) {
+  if (!track) return track;
+  const { bytes, mime, ...rest } = track;
+  return { ...rest, blob: new Blob([bytes], { type: mime }) };
+}
+
+export async function saveNote(note) {
+  const packed = { ...note, original: await pack(note.original), voice: await pack(note.voice) };
+  return run('readwrite', (s) => s.put(packed));
+}
 export const deleteNote = (id) => run('readwrite', (s) => s.delete(id));
 export const clearNotes = () => run('readwrite', (s) => s.clear());
-export const loadNotes = async () => (await run('readonly', (s) => s.getAll())).sort((a, b) => a.at - b.at);
+export async function loadNotes() {
+  const rows = await run('readonly', (s) => s.getAll());
+  return rows
+    .map((n) => ({ ...n, original: unpack(n.original), voice: unpack(n.voice) }))
+    .sort((a, b) => a.at - b.at);
+}
 
 const spoken = matchLanguage(navigator.language) ?? 'en';
 const DEFAULTS = {
